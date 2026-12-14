@@ -157,12 +157,19 @@ param warningClusterEventIds int[] = [
   1254 // Clustered role exceeded its failover threshold
 ]
 
+@description('Event IDs from the Microsoft-Windows-Hyper-V-Worker-Admin channel that raise a Sev1 alert.')
+param criticalHyperVWorkerEventIds int[] = [
+  18524 // VM paused for a critical error
+  18528 // VM turned off after it could not recover from a critical error
+]
+
 @description('Event IDs from the Microsoft-Windows-Hyper-V-Worker-Admin channel that raise a Sev2 alert.')
 param hyperVWorkerEventIds int[] = [
   18590 // Guest operating system crashed (bugcheck)
+  12636 // Virtual hard disk detected an error; inspect the current status
 ]
 
-@description('Other events from the nodes, each with its own log, provider and severity: unexpected restarts, bugchecks, storage stalls, checkpoint and live migration failures. Severity 0 collects the event without an alert.')
+@description('Other events from the nodes, each with its own log, provider and severity: unexpected restarts, bugchecks, Storage Spaces and VM disk errors, storage stalls, checkpoint and live migration failures. Severity 0 collects the event without an alert.')
 param nodeEvents nodeEventType[] = [
   {
     log: 'System'
@@ -197,6 +204,34 @@ param nodeEvents nodeEventType[] = [
     ]
     severity: 2
     description: 'A file system operation took longer than 15 seconds. With ReFS CSVs, I/O from other nodes reaches the volume owner over SMB, so this shows up on the owner node'
+  }
+  {
+    log: 'Microsoft-Windows-StorageSpaces-Driver/Operational'
+    eventIds: [
+      302
+      312
+    ]
+    severity: 1
+    description: 'Storage Spaces metadata update failed (302) or a virtual disk failed writes to all copies (312)'
+  }
+  {
+    log: 'Microsoft-Windows-StorageSpaces-Driver/Operational'
+    eventIds: [
+      304
+      311
+      316
+    ]
+    severity: 2
+    description: 'Storage Spaces virtual disk degraded (304), needs a data integrity scan (311), or driver event 316; inspect the event details'
+  }
+  {
+    log: 'Microsoft-Windows-Hyper-V-VMMS-Admin'
+    eventIds: [
+      16050
+      16060
+    ]
+    severity: 2
+    description: 'VM is about to run out of disk space (16050) or has been paused because the disk is full (16060)'
   }
   {
     log: 'Microsoft-Windows-Hyper-V-VMMS-Admin'
@@ -392,12 +427,13 @@ var allNodeNames = flatten(map(clusters, c => c.nodeNames))
 // XPath queries for the supplemental DCR
 var allClusterEventIds = concat(criticalClusterEventIds, warningClusterEventIds)
 var clusterEventFilter = join(map(allClusterEventIds, id => 'EventID=${id}'), ' or ')
-var hyperVEventFilter = join(map(hyperVWorkerEventIds, id => 'EventID=${id}'), ' or ')
+var allHyperVWorkerEventIds = concat(criticalHyperVWorkerEventIds, hyperVWorkerEventIds)
+var hyperVEventFilter = join(map(allHyperVWorkerEventIds, id => 'EventID=${id}'), ' or ')
 var clusterXPath = 'System!*[System[Provider[@Name=\'Microsoft-Windows-FailoverClustering\'] and (${clusterEventFilter})]]'
 var hyperVXPath = 'Microsoft-Windows-Hyper-V-Worker-Admin!*[System[(${hyperVEventFilter})]]'
 var vmStateScriptXPath = 'Application!*[System[Provider[@Name=\'${vmHostStateEventSource}\'] and (EventID=4100 or EventID=4101)]]'
 var clusterXPathList = empty(allClusterEventIds) ? [] : [clusterXPath]
-var hyperVXPathList = empty(hyperVWorkerEventIds) ? [] : [hyperVXPath]
+var hyperVXPathList = empty(allHyperVWorkerEventIds) ? [] : [hyperVXPath]
 var vmStateScriptXPathList = deployVmHostStateScript ? [vmStateScriptXPath] : []
 
 // One XPath query per node event entry; the provider filter only when the entry names one.
@@ -450,6 +486,12 @@ var clusterEventSets = [
     provider: 'Microsoft-Windows-FailoverClustering'
     eventIds: warningClusterEventIds
     severity: 2
+  }
+  {
+    log: 'Microsoft-Windows-Hyper-V-Worker-Admin'
+    provider: ''
+    eventIds: criticalHyperVWorkerEventIds
+    severity: 1
   }
   {
     log: 'Microsoft-Windows-Hyper-V-Worker-Admin'

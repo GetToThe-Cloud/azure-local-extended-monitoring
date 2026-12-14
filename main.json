@@ -1,0 +1,3859 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.48.1.52935",
+      "templateHash": "7921882182857891704"
+    },
+    "name": "Azure Local monitoring baseline",
+    "description": "Action group, health-alert routing, metric/log/resource-health alerts, extra event collection and VM state alerting for Azure Local clusters.",
+    "author": "gettothe.cloud"
+  },
+  "definitions": {
+    "clusterType": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "metadata": {
+            "description": "Name of the Microsoft.AzureStackHCI/clusters resource."
+          }
+        },
+        "nodeNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "metadata": {
+            "description": "Names of the Microsoft.HybridCompute/machines resources of the cluster nodes (as shown in the portal)."
+          }
+        }
+      },
+      "metadata": {
+        "description": "An Azure Local cluster and the Arc machine names of its nodes."
+      }
+    },
+    "emailReceiverType": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "emailAddress": {
+          "type": "string"
+        }
+      },
+      "metadata": {
+        "description": "E-mail receiver for the action group."
+      }
+    },
+    "maintenanceWindowType": {
+      "type": "object",
+      "properties": {
+        "timeZone": {
+          "type": "string",
+          "metadata": {
+            "description": "Windows time zone ID, for example \"W. Europe Standard Time\"."
+          }
+        },
+        "daysOfWeek": {
+          "type": "array",
+          "allowedValues": [
+            "Friday",
+            "Monday",
+            "Saturday",
+            "Sunday",
+            "Thursday",
+            "Tuesday",
+            "Wednesday"
+          ]
+        },
+        "startTime": {
+          "type": "string",
+          "metadata": {
+            "description": "Start time in HH:mm:ss. Keep start and end on the same day."
+          }
+        },
+        "endTime": {
+          "type": "string",
+          "metadata": {
+            "description": "End time in HH:mm:ss."
+          }
+        }
+      },
+      "metadata": {
+        "description": "Weekly maintenance window in which notifications are suppressed (for example patch night)."
+      }
+    },
+    "thresholdsType": {
+      "type": "object",
+      "properties": {
+        "cpuPercent": {
+          "type": "int",
+          "metadata": {
+            "description": "Node CPU percentage (average over 15 minutes)."
+          }
+        },
+        "memoryPercentHigh": {
+          "type": "int",
+          "metadata": {
+            "description": "Node memory percentage that is always critical."
+          }
+        },
+        "memoryPercentNMinusOne": {
+          "type": "int",
+          "metadata": {
+            "description": "Node memory percentage for the N-1 capacity warning. 0 = calculate from node count: (N-1)/N * 100."
+          }
+        },
+        "availableMemoryGB": {
+          "type": "int",
+          "metadata": {
+            "description": "Minimum available memory per node in GB."
+          }
+        },
+        "volumeLatencyMs": {
+          "type": "int",
+          "metadata": {
+            "description": "CSV volume read/write latency in milliseconds."
+          }
+        },
+        "vhdLatencyMs": {
+          "type": "int",
+          "metadata": {
+            "description": "VHD latency in milliseconds."
+          }
+        },
+        "vmMemoryPressurePercent": {
+          "type": "int",
+          "metadata": {
+            "description": "Hyper-V dynamic memory pressure percentage per VM."
+          }
+        },
+        "heartbeatMinutes": {
+          "type": "int",
+          "metadata": {
+            "description": "Minutes without an AMA heartbeat before a node is reported as silent."
+          }
+        }
+      },
+      "metadata": {
+        "description": "Alert thresholds."
+      }
+    },
+    "nodeEventType": {
+      "type": "object",
+      "properties": {
+        "log": {
+          "type": "string",
+          "metadata": {
+            "description": "Event log (channel), for example \"System\" or \"Microsoft-Windows-Hyper-V-StorageVSP-Admin\"."
+          }
+        },
+        "provider": {
+          "type": "string",
+          "nullable": true,
+          "metadata": {
+            "description": "Provider (event source). Needed for shared logs such as System and Application; leave it out for a dedicated channel."
+          }
+        },
+        "eventIds": {
+          "type": "array",
+          "items": {
+            "type": "int"
+          },
+          "minLength": 1,
+          "maxLength": 20,
+          "metadata": {
+            "description": "Event IDs. At most 20 per entry: one XPath query in a DCR supports up to 20 expressions."
+          }
+        },
+        "severity": {
+          "type": "int",
+          "allowedValues": [
+            0,
+            1,
+            2
+          ],
+          "metadata": {
+            "description": "1 = Sev1 alert, 2 = Sev2 alert, 0 = collect only, no alert."
+          }
+        },
+        "description": {
+          "type": "string",
+          "metadata": {
+            "description": "What the events mean. Documentation only."
+          }
+        }
+      },
+      "metadata": {
+        "description": "A Windows event to collect from every node, and the severity of its alert."
+      }
+    }
+  },
+  "parameters": {
+    "namePrefix": {
+      "type": "string",
+      "defaultValue": "azl",
+      "maxLength": 10,
+      "metadata": {
+        "description": "Prefix for all resource names created by this template."
+      }
+    },
+    "workspaceResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the Log Analytics workspace that Insights for Azure Local writes to."
+      }
+    },
+    "clusterResourceGroupName": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource group that contains the Azure Local clusters, their Arc machines (nodes and VMs) and the Arc resource bridges."
+      }
+    },
+    "clusterSubscriptionId": {
+      "type": "string",
+      "defaultValue": "[subscription().subscriptionId]",
+      "metadata": {
+        "description": "Subscription of the cluster resource group. Defaults to the subscription of this deployment."
+      }
+    },
+    "clusters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/clusterType"
+      },
+      "minLength": 1,
+      "metadata": {
+        "description": "Azure Local clusters to monitor."
+      }
+    },
+    "emailReceivers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/emailReceiverType"
+      },
+      "minLength": 1,
+      "metadata": {
+        "description": "E-mail receivers for the action group."
+      }
+    },
+    "actionGroupShortName": {
+      "type": "string",
+      "defaultValue": "AzLocalOps",
+      "maxLength": 12,
+      "metadata": {
+        "description": "Short name of the action group (max 12 characters, shown in SMS/e-mail)."
+      }
+    },
+    "routedSeverities": {
+      "type": "array",
+      "allowedValues": [
+        "Sev0",
+        "Sev1",
+        "Sev2",
+        "Sev3",
+        "Sev4"
+      ],
+      "defaultValue": [
+        "Sev0",
+        "Sev1",
+        "Sev2",
+        "Sev3"
+      ],
+      "metadata": {
+        "description": "Severities of cluster-scoped alerts (health alerts and metric alerts) that are routed to the action group."
+      }
+    },
+    "maintenanceWindow": {
+      "$ref": "#/definitions/maintenanceWindowType",
+      "nullable": true,
+      "metadata": {
+        "description": "Optional weekly maintenance window. During this window notifications for the Azure Local alerts are suppressed."
+      }
+    },
+    "thresholds": {
+      "$ref": "#/definitions/thresholdsType",
+      "defaultValue": {
+        "cpuPercent": 85,
+        "memoryPercentHigh": 90,
+        "memoryPercentNMinusOne": 0,
+        "availableMemoryGB": 1,
+        "volumeLatencyMs": 50,
+        "vhdLatencyMs": 100,
+        "vmMemoryPressurePercent": 100,
+        "heartbeatMinutes": 10
+      },
+      "metadata": {
+        "description": "Alert thresholds."
+      }
+    },
+    "criticalClusterEventIds": {
+      "type": "array",
+      "items": {
+        "type": "int"
+      },
+      "defaultValue": [
+        1135,
+        1177,
+        5120,
+        5142
+      ],
+      "metadata": {
+        "description": "Failover clustering event IDs (System log) that raise a Sev1 alert. Together with warningClusterEventIds at most 20: they share one XPath query, which supports up to 20 expressions."
+      }
+    },
+    "warningClusterEventIds": {
+      "type": "array",
+      "items": {
+        "type": "int"
+      },
+      "defaultValue": [
+        1069,
+        1126,
+        1127,
+        1129,
+        1130,
+        1205,
+        1254
+      ],
+      "metadata": {
+        "description": "Failover clustering event IDs (System log) that raise a Sev2 alert. Together with criticalClusterEventIds at most 20."
+      }
+    },
+    "criticalHyperVWorkerEventIds": {
+      "type": "array",
+      "items": {
+        "type": "int"
+      },
+      "defaultValue": [
+        18524,
+        18528
+      ],
+      "metadata": {
+        "description": "Event IDs from the Microsoft-Windows-Hyper-V-Worker-Admin channel that raise a Sev1 alert."
+      }
+    },
+    "hyperVWorkerEventIds": {
+      "type": "array",
+      "items": {
+        "type": "int"
+      },
+      "defaultValue": [
+        18590,
+        12636
+      ],
+      "metadata": {
+        "description": "Event IDs from the Microsoft-Windows-Hyper-V-Worker-Admin channel that raise a Sev2 alert."
+      }
+    },
+    "nodeEvents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/nodeEventType"
+      },
+      "defaultValue": [
+        {
+          "log": "System",
+          "provider": "Microsoft-Windows-Kernel-Power",
+          "eventIds": [
+            41
+          ],
+          "severity": 1,
+          "description": "Restart without a clean shutdown: crash, power loss, or power-off with the power button or the BMC (see PowerButtonTimestamp in the event data)"
+        },
+        {
+          "log": "System",
+          "provider": "Microsoft-Windows-WER-SystemErrorReporting",
+          "eventIds": [
+            1001
+          ],
+          "severity": 1,
+          "description": "The node restarted after a bugcheck (stop error), with the stop code"
+        },
+        {
+          "log": "Microsoft-Windows-Hyper-V-StorageVSP-Admin",
+          "eventIds": [
+            9
+          ],
+          "severity": 2,
+          "description": "An I/O on a virtual disk took about 10 seconds or longer; the event names the VHDX"
+        },
+        {
+          "log": "Microsoft-Windows-SMBServer/Operational",
+          "eventIds": [
+            1020
+          ],
+          "severity": 2,
+          "description": "A file system operation took longer than 15 seconds. With ReFS CSVs, I/O from other nodes reaches the volume owner over SMB, so this shows up on the owner node"
+        },
+        {
+          "log": "Microsoft-Windows-StorageSpaces-Driver/Operational",
+          "eventIds": [
+            302,
+            312
+          ],
+          "severity": 1,
+          "description": "Storage Spaces metadata update failed (302) or a virtual disk failed writes to all copies (312)"
+        },
+        {
+          "log": "Microsoft-Windows-StorageSpaces-Driver/Operational",
+          "eventIds": [
+            304,
+            311,
+            316
+          ],
+          "severity": 2,
+          "description": "Storage Spaces virtual disk degraded (304), needs a data integrity scan (311), or driver event 316; inspect the event details"
+        },
+        {
+          "log": "Microsoft-Windows-Hyper-V-VMMS-Admin",
+          "eventIds": [
+            16050,
+            16060
+          ],
+          "severity": 2,
+          "description": "VM is about to run out of disk space (16050) or has been paused because the disk is full (16060)"
+        },
+        {
+          "log": "Microsoft-Windows-Hyper-V-VMMS-Admin",
+          "eventIds": [
+            18012,
+            18014,
+            18016
+          ],
+          "severity": 2,
+          "description": "Checkpoint failed (18012), cancelled (18014) or production checkpoint not possible (18016), for example during a backup or replication job"
+        },
+        {
+          "log": "Microsoft-Windows-Hyper-V-High-Availability-Admin",
+          "eventIds": [
+            21502
+          ],
+          "severity": 2,
+          "description": "A clustered VM operation failed, for example a live migration during a drain or rebalance"
+        },
+        {
+          "log": "System",
+          "provider": "Microsoft-Windows-Hyper-V-High-Availability",
+          "eventIds": [
+            21502
+          ],
+          "severity": 2,
+          "description": "The same event where Windows writes it to the System log instead of the High-Availability Admin channel. An event lands in one log only, so collecting both does not duplicate alerts"
+        },
+        {
+          "log": "System",
+          "provider": "User32",
+          "eventIds": [
+            1074
+          ],
+          "severity": 0,
+          "description": "Shutdown or restart started by a user or process, with the reason. Collected for root cause analysis, no alert"
+        }
+      ],
+      "metadata": {
+        "description": "Other events from the nodes, each with its own log, provider and severity: unexpected restarts, bugchecks, Storage Spaces and VM disk errors, storage stalls, checkpoint and live migration failures. Severity 0 collects the event without an alert."
+      }
+    },
+    "deployDefenderAsrMonitoring": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Collect Microsoft Defender attack surface reduction (ASR) events (1121 block, 1122 audit, 5007 setting changed) and alert on blocks and on rules that are set to Block."
+      }
+    },
+    "defenderAsrAuditOnlyRuleIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [
+        "d1e49aac-8f56-4280-b9ba-993a6d77406c"
+      ],
+      "metadata": {
+        "description": "ASR rules that must stay in Audit on Azure Local nodes. An alert fires when a policy sets one of them to Block. Default: \"Block process creations originating from PSExec and WMI commands\", which makes Cluster-Aware Updating fail in Block. Empty = alert on every ASR rule that is set to Block."
+      }
+    },
+    "defenderAsrBlockExcludedRuleIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [],
+      "metadata": {
+        "description": "ASR rules whose blocks (event 1121) do not raise an alert, for example a rule that blocks often and harmlessly in your environment."
+      }
+    },
+    "defenderCollectAsrAuditEvents": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Also collect ASR audit events (1122), without an alert. Useful to confirm during an update that a rule audits instead of blocks. Can be chatty when many rules are in Audit."
+      }
+    },
+    "deployHardwareErrorMonitoring": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Collect WHEA-Logger hardware error events (Critical, Error and Warning) and alert on them: Sev1 for fatal errors, Sev2 when corrected errors pile up on a node."
+      }
+    },
+    "hardwareCorrectedErrorThreshold": {
+      "type": "int",
+      "defaultValue": 3,
+      "minValue": 1,
+      "metadata": {
+        "description": "Number of corrected hardware errors (WHEA warnings, for example 17, 19 or 47) per node and event ID within 24 hours that raises a Sev2 alert."
+      }
+    },
+    "deployCheckpointMonitoring": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Collect the Hyper-V Virtual Storage Device counter and alert on VMs that keep running on an .avhdx (a checkpoint that was left behind). Also deploys the workbook \"Azure Local - leftover checkpoints\"."
+      }
+    },
+    "checkpointAlertAfterHours": {
+      "type": "int",
+      "defaultValue": 46,
+      "minValue": 1,
+      "maxValue": 46,
+      "metadata": {
+        "description": "Hours a VM disk must run on an .avhdx before the alert fires. Backup and replication checkpoints are gone within hours. A log search alert looks back at most 48 hours, so at most 46."
+      }
+    },
+    "checkpointMaxAgeDays": {
+      "type": "int",
+      "defaultValue": 5,
+      "minValue": 1,
+      "metadata": {
+        "description": "Age in days that the checkpoint workbook marks as too old."
+      }
+    },
+    "checkpointCounterIntervalSeconds": {
+      "type": "int",
+      "defaultValue": 300,
+      "minValue": 60,
+      "maxValue": 900,
+      "metadata": {
+        "description": "Sampling interval of the Hyper-V Virtual Storage Device counter in seconds. 300 gives about 290 rows per virtual disk per day."
+      }
+    },
+    "checkpointExcludedVmNames": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [],
+      "metadata": {
+        "description": "VMs that may keep a checkpoint without an alert. Matched case-insensitive on the VM name read from the disk file name."
+      }
+    },
+    "vmAlertPowerStates": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [
+        "Stopped",
+        "Unknown",
+        "Paused",
+        "Saved"
+      ],
+      "metadata": {
+        "description": "Azure Local VM power states that raise an alert."
+      }
+    },
+    "vmAlertOnGuestAgent": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Also alert when the VM guest agent (mocguestagent) is not Connected. Verify in Resource Graph Explorer first that instanceView is populated."
+      }
+    },
+    "vmExcludedNames": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [],
+      "metadata": {
+        "description": "Azure Local VM names that are excluded from the VM state alert (for example templates or intentionally stopped VMs)."
+      }
+    },
+    "deployVmHostStateSddcAlert": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Alert per node on VM state counts from SDDC Management event 3000 (already collected by Insights, no installation needed, no VM names)."
+      }
+    },
+    "vmHostStateIncludeTransitional": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Also count transitional states (Starting, Stopping, Saving, Pausing, Resuming, Snapshotting) in the SDDC alert. Useful with a 15 minute cache dump interval: a VM that is still \"Stopping\" in the next snapshot is stuck."
+      }
+    },
+    "deployVmHostStateScript": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Collect and alert on the per-VM events written by scripts/Watch-AzLocalVmState.ps1 (clustered scheduled task, see README)."
+      }
+    },
+    "vmHostStateEventSource": {
+      "type": "string",
+      "defaultValue": "AzLocalVmStateMonitor",
+      "metadata": {
+        "description": "Event source used by Watch-AzLocalVmState.ps1 in the Application log."
+      }
+    },
+    "vmHostStateScriptMaxSilenceMinutes": {
+      "type": "int",
+      "defaultValue": 20,
+      "metadata": {
+        "description": "Minutes without a run of Watch-AzLocalVmState.ps1 on a node before the \"monitor not running\" alert fires."
+      }
+    },
+    "deployHealthAlertRouting": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy the alert processing rule that routes health alerts and cluster metric alerts to the action group."
+      }
+    },
+    "deployMetricAlerts": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy metric alert rules per cluster."
+      }
+    },
+    "deployEventCollection": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy the supplemental DCR for the node events (failover clustering, Hyper-V, restarts, storage, Defender ASR, hardware errors) and the checkpoint counter, and associate it with all nodes."
+      }
+    },
+    "deployEventAlerts": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy log search alerts on the collected node events."
+      }
+    },
+    "deployHeartbeatAlert": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy the node heartbeat alert."
+      }
+    },
+    "deployResourceHealthAlert": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy the Resource Health alert for the Arc resource bridge."
+      }
+    },
+    "resourceHealthResourceTypes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [
+        "Microsoft.ResourceConnector/appliances"
+      ],
+      "metadata": {
+        "description": "Resource types in the cluster resource group that are covered by the Resource Health alert."
+      }
+    },
+    "deployVmStateAlert": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy the VM state alert (Azure Resource Graph query via log search alert with managed identity)."
+      }
+    },
+    "deployAlertRoleAssignments": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Create the role assignments for the alert identity that every log search alert runs as: Log Analytics Reader on the workspace and, for the Azure Local VM state alert, Reader on the cluster resource group. Requires Owner, User Access Administrator or Role Based Access Control Administrator on those scopes."
+      }
+    },
+    "deployLogAlertRules": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy the log search alert rules. False deploys everything else, including the alert identity and its role assignments. The deploy script uses false for its first phase, so the role assignments have time to propagate before the rules are created: the Log Search Alerts service checks the identity's access when a rule is saved."
+      }
+    },
+    "deployVmStateRoleAssignments": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deprecated, use deployAlertRoleAssignments. Kept so existing parameter files keep working; false also disables the role assignments."
+      }
+    },
+    "deployAmaExtension": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Install the Azure Monitor Agent extension on the clusters. Not needed when Insights is already enabled."
+      }
+    },
+    "deployHealthAlertsExtension": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Install the health alerts (AzureEdgeAlerts) extension on the clusters. Requires healthAlertsExtensionPublisher and healthAlertsExtensionType."
+      }
+    },
+    "healthAlertsExtensionPublisher": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Publisher of the AzureEdgeAlerts extension. Read it from a cluster where health alerts are enabled (see README)."
+      }
+    },
+    "healthAlertsExtensionType": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Type of the AzureEdgeAlerts extension. Read it from a cluster where health alerts are enabled (see README)."
+      }
+    },
+    "amaExtensionClusters": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [],
+      "metadata": {
+        "description": "Clusters to install the Azure Monitor Agent extension on. Empty = all clusters."
+      }
+    },
+    "healthAlertsExtensionClusters": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "defaultValue": [],
+      "metadata": {
+        "description": "Clusters to install the health alerts extension on. Empty = all clusters."
+      }
+    },
+    "tags": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Tags for all resources."
+      }
+    }
+  },
+  "variables": {
+    "copy": [
+      {
+        "name": "clusterIds",
+        "count": "[length(parameters('clusters'))]",
+        "input": "[resourceId(parameters('clusterSubscriptionId'), parameters('clusterResourceGroupName'), 'Microsoft.AzureStackHCI/clusters', parameters('clusters')[copyIndex('clusterIds')].name)]"
+      }
+    ],
+    "workspaceIdParts": "[split(parameters('workspaceResourceId'), '/')]",
+    "workspaceSubscriptionId": "[variables('workspaceIdParts')[2]]",
+    "workspaceResourceGroupName": "[variables('workspaceIdParts')[4]]",
+    "workspaceName": "[last(variables('workspaceIdParts'))]",
+    "clusterResourceGroupId": "[format('/subscriptions/{0}/resourceGroups/{1}', parameters('clusterSubscriptionId'), parameters('clusterResourceGroupName'))]",
+    "allNodeNames": "[flatten(map(parameters('clusters'), lambda('c', lambdaVariables('c').nodeNames)))]",
+    "allClusterEventIds": "[concat(parameters('criticalClusterEventIds'), parameters('warningClusterEventIds'))]",
+    "clusterEventFilter": "[join(map(variables('allClusterEventIds'), lambda('id', format('EventID={0}', lambdaVariables('id')))), ' or ')]",
+    "allHyperVWorkerEventIds": "[concat(parameters('criticalHyperVWorkerEventIds'), parameters('hyperVWorkerEventIds'))]",
+    "hyperVEventFilter": "[join(map(variables('allHyperVWorkerEventIds'), lambda('id', format('EventID={0}', lambdaVariables('id')))), ' or ')]",
+    "clusterXPath": "[format('System!*[System[Provider[@Name=''Microsoft-Windows-FailoverClustering''] and ({0})]]', variables('clusterEventFilter'))]",
+    "hyperVXPath": "[format('Microsoft-Windows-Hyper-V-Worker-Admin!*[System[({0})]]', variables('hyperVEventFilter'))]",
+    "vmStateScriptXPath": "[format('Application!*[System[Provider[@Name=''{0}''] and (EventID=4100 or EventID=4101)]]', parameters('vmHostStateEventSource'))]",
+    "clusterXPathList": "[if(empty(variables('allClusterEventIds')), createArray(), createArray(variables('clusterXPath')))]",
+    "hyperVXPathList": "[if(empty(variables('allHyperVWorkerEventIds')), createArray(), createArray(variables('hyperVXPath')))]",
+    "vmStateScriptXPathList": "[if(parameters('deployVmHostStateScript'), createArray(variables('vmStateScriptXPath')), createArray())]",
+    "nodeEventXPaths": "[map(parameters('nodeEvents'), lambda('e', if(empty(coalesce(tryGet(lambdaVariables('e'), 'provider'), '')), format('{0}!*[System[({1})]]', lambdaVariables('e').log, join(map(lambdaVariables('e').eventIds, lambda('id', format('EventID={0}', lambdaVariables('id')))), ' or ')), format('{0}!*[System[Provider[@Name=''{1}''] and ({2})]]', lambdaVariables('e').log, coalesce(tryGet(lambdaVariables('e'), 'provider'), ''), join(map(lambdaVariables('e').eventIds, lambda('id', format('EventID={0}', lambdaVariables('id')))), ' or ')))))]",
+    "defenderEventIds": "[if(parameters('defenderCollectAsrAuditEvents'), createArray(1121, 1122, 5007), createArray(1121, 5007))]",
+    "defenderXPath": "[format('Microsoft-Windows-Windows Defender/Operational!*[System[({0})]]', join(map(variables('defenderEventIds'), lambda('id', format('EventID={0}', lambdaVariables('id')))), ' or '))]",
+    "defenderXPathList": "[if(parameters('deployDefenderAsrMonitoring'), createArray(variables('defenderXPath')), createArray())]",
+    "hardwareXPath": "System!*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2 or Level=3)]]",
+    "hardwareXPathList": "[if(parameters('deployHardwareErrorMonitoring'), createArray(variables('hardwareXPath')), createArray())]",
+    "eventXPathQueries": "[concat(variables('clusterXPathList'), variables('hyperVXPathList'), variables('vmStateScriptXPathList'), variables('nodeEventXPaths'), variables('defenderXPathList'), variables('hardwareXPathList'))]",
+    "nodePerformanceCounters": "[if(parameters('deployCheckpointMonitoring'), createArray('\\Hyper-V Virtual Storage Device(*)\\Latency'), createArray())]",
+    "clusterEventSets": [
+      {
+        "log": "System",
+        "provider": "Microsoft-Windows-FailoverClustering",
+        "eventIds": "[parameters('criticalClusterEventIds')]",
+        "severity": 1
+      },
+      {
+        "log": "System",
+        "provider": "Microsoft-Windows-FailoverClustering",
+        "eventIds": "[parameters('warningClusterEventIds')]",
+        "severity": 2
+      },
+      {
+        "log": "Microsoft-Windows-Hyper-V-Worker-Admin",
+        "provider": "",
+        "eventIds": "[parameters('criticalHyperVWorkerEventIds')]",
+        "severity": 1
+      },
+      {
+        "log": "Microsoft-Windows-Hyper-V-Worker-Admin",
+        "provider": "",
+        "eventIds": "[parameters('hyperVWorkerEventIds')]",
+        "severity": 2
+      }
+    ],
+    "nodeEventSets": "[map(parameters('nodeEvents'), lambda('e', createObject('log', lambdaVariables('e').log, 'provider', coalesce(tryGet(lambdaVariables('e'), 'provider'), ''), 'eventIds', lambdaVariables('e').eventIds, 'severity', lambdaVariables('e').severity)))]",
+    "alertEventSets": "[filter(concat(variables('clusterEventSets'), variables('nodeEventSets')), lambda('s', and(not(empty(lambdaVariables('s').eventIds)), greater(lambdaVariables('s').severity, 0))))]",
+    "alertEventConditions": "[map(variables('alertEventSets'), lambda('s', createObject('severity', lambdaVariables('s').severity, 'condition', if(empty(lambdaVariables('s').provider), format('(EventLog == \"{0}\" and EventID in ({1}))', lambdaVariables('s').log, join(map(lambdaVariables('s').eventIds, lambda('id', string(lambdaVariables('id')))), ', ')), format('(EventLog == \"{0}\" and Source in (\"{1}\") and EventID in ({2}))', lambdaVariables('s').log, lambdaVariables('s').provider, join(map(lambdaVariables('s').eventIds, lambda('id', string(lambdaVariables('id')))), ', '))), 'label', format('{0} {1}', replace(if(empty(lambdaVariables('s').provider), lambdaVariables('s').log, lambdaVariables('s').provider), 'Microsoft-Windows-', ''), join(map(lambdaVariables('s').eventIds, lambda('id', string(lambdaVariables('id')))), ', ')))))]",
+    "criticalEventConditions": "[filter(variables('alertEventConditions'), lambda('c', equals(lambdaVariables('c').severity, 1)))]",
+    "warningEventConditions": "[filter(variables('alertEventConditions'), lambda('c', equals(lambdaVariables('c').severity, 2)))]",
+    "criticalEventFilter": "[join(map(variables('criticalEventConditions'), lambda('c', lambdaVariables('c').condition)), '\n    or ')]",
+    "warningEventFilter": "[join(map(variables('warningEventConditions'), lambda('c', lambdaVariables('c').condition)), '\n    or ')]",
+    "criticalEventSummary": "[join(map(variables('criticalEventConditions'), lambda('c', lambdaVariables('c').label)), '; ')]",
+    "warningEventSummary": "[join(map(variables('warningEventConditions'), lambda('c', lambdaVariables('c').label)), '; ')]",
+    "deployClusterExtensions": "[or(parameters('deployAmaExtension'), parameters('deployHealthAlertsExtension'))]",
+    "deployAnyLogAlert": "[or(or(or(or(or(parameters('deployEventAlerts'), parameters('deployHeartbeatAlert')), parameters('deployVmStateAlert')), parameters('deployVmHostStateSddcAlert')), parameters('deployVmHostStateScript')), parameters('deployCheckpointMonitoring'))]",
+    "createAlertRoleAssignments": "[and(parameters('deployAlertRoleAssignments'), parameters('deployVmStateRoleAssignments'))]",
+    "readerRoleId": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
+    "logAnalyticsReaderRoleId": "73c42c96-874c-492b-b04d-ab87d138a893"
+  },
+  "resources": {
+    "workspace": {
+      "existing": true,
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "apiVersion": "2023-09-01",
+      "subscriptionId": "[variables('workspaceSubscriptionId')]",
+      "resourceGroup": "[variables('workspaceResourceGroupName')]",
+      "name": "[variables('workspaceName')]"
+    },
+    "actionGroup": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-actiongroup-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('{0}-ag-azurelocal', parameters('namePrefix'))]"
+          },
+          "shortName": {
+            "value": "[parameters('actionGroupShortName')]"
+          },
+          "emailReceivers": {
+            "value": "[parameters('emailReceivers')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "8136517171272200637"
+            },
+            "description": "Action group for Azure Local alerts."
+          },
+          "parameters": {
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the action group."
+              }
+            },
+            "shortName": {
+              "type": "string",
+              "maxLength": 12,
+              "metadata": {
+                "description": "Short name of the action group (max 12 characters)."
+              }
+            },
+            "emailReceivers": {
+              "type": "array",
+              "metadata": {
+                "description": "E-mail receivers: array of { name, emailAddress }."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Insights/actionGroups",
+              "apiVersion": "2023-01-01",
+              "name": "[parameters('name')]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "copy": [
+                  {
+                    "name": "emailReceivers",
+                    "count": "[length(parameters('emailReceivers'))]",
+                    "input": {
+                      "name": "[parameters('emailReceivers')[copyIndex('emailReceivers')].name]",
+                      "emailAddress": "[parameters('emailReceivers')[copyIndex('emailReceivers')].emailAddress]",
+                      "useCommonAlertSchema": true
+                    }
+                  }
+                ],
+                "groupShortName": "[parameters('shortName')]",
+                "enabled": true
+              }
+            }
+          ],
+          "outputs": {
+            "id": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              },
+              "value": "[resourceId('Microsoft.Insights/actionGroups', parameters('name'))]"
+            }
+          }
+        }
+      }
+    },
+    "alertIdentity": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-alert-identity-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('{0}-id-alert-rules', parameters('namePrefix'))]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "2749628282859037724"
+            },
+            "description": "User-assigned managed identity that every log search alert rule of this template runs its query with, so the rules do not depend on the permissions of whoever deployed or last edited them."
+          },
+          "parameters": {
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the managed identity."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the identity."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]"
+            }
+          ],
+          "outputs": {
+            "id": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the identity."
+              },
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name'))]"
+            },
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal (object) ID of the identity."
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name')), '2023-01-31').principalId]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "workspace"
+      ]
+    },
+    "alertIdentityWorkspaceReader": {
+      "condition": "[and(variables('deployAnyLogAlert'), variables('createAlertRoleAssignments'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-ra-alert-law-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "subscriptionId": "[variables('workspaceSubscriptionId')]",
+      "resourceGroup": "[variables('workspaceResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "workspaceName": {
+            "value": "[variables('workspaceName')]"
+          },
+          "principalId": {
+            "value": "[reference('alertIdentity').outputs.principalId.value]"
+          },
+          "roleDefinitionId": {
+            "value": "[variables('logAnalyticsReaderRoleId')]"
+          },
+          "assignmentDescription": {
+            "value": "Azure Local monitoring: log search alert rules query this workspace."
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "10220837778058863275"
+            },
+            "description": "Role assignment for a service principal on a Log Analytics workspace. Deploy to the resource group of the workspace."
+          },
+          "parameters": {
+            "workspaceName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Log Analytics workspace."
+              }
+            },
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal ID of the managed identity."
+              }
+            },
+            "roleDefinitionId": {
+              "type": "string",
+              "metadata": {
+                "description": "GUID of the built-in role definition."
+              }
+            },
+            "assignmentDescription": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Description of the role assignment."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "[guid(resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName')), parameters('principalId'), parameters('roleDefinitionId'))]",
+              "properties": {
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('roleDefinitionId'))]",
+                "description": "[parameters('assignmentDescription')]"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "alertIdentity"
+      ]
+    },
+    "alertIdentityClusterReader": {
+      "condition": "[and(parameters('deployVmStateAlert'), variables('createAlertRoleAssignments'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-ra-alert-rg-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "subscriptionId": "[parameters('clusterSubscriptionId')]",
+      "resourceGroup": "[parameters('clusterResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "principalId": {
+            "value": "[reference('alertIdentity').outputs.principalId.value]"
+          },
+          "roleDefinitionId": {
+            "value": "[variables('readerRoleId')]"
+          },
+          "assignmentDescription": {
+            "value": "Azure Local monitoring: VM state alert reads Azure Local VMs through Resource Graph."
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "11080222243917793473"
+            },
+            "description": "Role assignment for a service principal on the target resource group."
+          },
+          "parameters": {
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal ID of the managed identity."
+              }
+            },
+            "roleDefinitionId": {
+              "type": "string",
+              "metadata": {
+                "description": "GUID of the built-in role definition."
+              }
+            },
+            "assignmentDescription": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Description of the role assignment."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, parameters('principalId'), parameters('roleDefinitionId'))]",
+              "properties": {
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('roleDefinitionId'))]",
+                "description": "[parameters('assignmentDescription')]"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "alertIdentity"
+      ]
+    },
+    "healthAlertRouting": {
+      "condition": "[parameters('deployHealthAlertRouting')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-routing-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "clusterIds": {
+            "value": "[variables('clusterIds')]"
+          },
+          "clusterResourceGroupId": {
+            "value": "[variables('clusterResourceGroupId')]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "routedSeverities": {
+            "value": "[parameters('routedSeverities')]"
+          },
+          "maintenanceWindow": {
+            "value": "[parameters('maintenanceWindow')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "2527395203203458156"
+            },
+            "description": "Alert processing rules: route Azure Local health alerts and cluster metric alerts to an action group, and optionally suppress notifications during a weekly maintenance window."
+          },
+          "parameters": {
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Prefix for resource names."
+              }
+            },
+            "clusterIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Resource IDs of the Azure Local clusters."
+              }
+            },
+            "clusterResourceGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the resource group with the clusters, nodes, VMs and Arc resource bridges."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace (target of the log search alerts)."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "routedSeverities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Severities that are routed (Sev0..Sev4)."
+              }
+            },
+            "maintenanceWindow": {
+              "type": "object",
+              "nullable": true,
+              "metadata": {
+                "description": "Optional weekly maintenance window: { timeZone, daysOfWeek, startTime, endTime }."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "hasMaintenanceWindow": "[not(equals(parameters('maintenanceWindow'), null()))]",
+            "maintenanceSchedule": {
+              "timeZone": "[coalesce(tryGet(parameters('maintenanceWindow'), 'timeZone'), 'UTC')]",
+              "recurrences": [
+                {
+                  "recurrenceType": "Weekly",
+                  "daysOfWeek": "[coalesce(tryGet(parameters('maintenanceWindow'), 'daysOfWeek'), createArray('Sunday'))]",
+                  "startTime": "[coalesce(tryGet(parameters('maintenanceWindow'), 'startTime'), '00:00:00')]",
+                  "endTime": "[coalesce(tryGet(parameters('maintenanceWindow'), 'endTime'), '00:00:00')]"
+                }
+              ]
+            }
+          },
+          "resources": {
+            "clusterRouting": {
+              "type": "Microsoft.AlertsManagement/actionRules",
+              "apiVersion": "2021-08-08",
+              "name": "[format('{0}-apr-cluster-routing', parameters('namePrefix'))]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "description": "Routes Azure Local health alerts and cluster metric alerts to the operations action group.",
+                "enabled": true,
+                "scopes": "[parameters('clusterIds')]",
+                "conditions": [
+                  {
+                    "field": "Severity",
+                    "operator": "Equals",
+                    "values": "[parameters('routedSeverities')]"
+                  }
+                ],
+                "actions": [
+                  {
+                    "actionType": "AddActionGroups",
+                    "actionGroupIds": [
+                      "[parameters('actionGroupId')]"
+                    ]
+                  }
+                ]
+              }
+            },
+            "maintenanceClusterScope": {
+              "condition": "[variables('hasMaintenanceWindow')]",
+              "type": "Microsoft.AlertsManagement/actionRules",
+              "apiVersion": "2021-08-08",
+              "name": "[format('{0}-apr-maintenance-cluster', parameters('namePrefix'))]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "description": "Suppresses notifications for alerts on Azure Local resources during the planned maintenance window.",
+                "enabled": true,
+                "scopes": [
+                  "[parameters('clusterResourceGroupId')]"
+                ],
+                "actions": [
+                  {
+                    "actionType": "RemoveAllActionGroups"
+                  }
+                ],
+                "schedule": "[variables('maintenanceSchedule')]"
+              }
+            },
+            "maintenanceWorkspaceScope": {
+              "condition": "[variables('hasMaintenanceWindow')]",
+              "type": "Microsoft.AlertsManagement/actionRules",
+              "apiVersion": "2021-08-08",
+              "name": "[format('{0}-apr-maintenance-workspace', parameters('namePrefix'))]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "description": "Suppresses notifications for the Azure Local log search alerts during the planned maintenance window.",
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "conditions": [
+                  {
+                    "field": "AlertRuleName",
+                    "operator": "Contains",
+                    "values": [
+                      "[format('{0}-', parameters('namePrefix'))]"
+                    ]
+                  }
+                ],
+                "actions": [
+                  {
+                    "actionType": "RemoveAllActionGroups"
+                  }
+                ],
+                "schedule": "[variables('maintenanceSchedule')]"
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "actionGroup"
+      ]
+    },
+    "clusterMetricAlerts": {
+      "copy": {
+        "name": "clusterMetricAlerts",
+        "count": "[length(parameters('clusters'))]"
+      },
+      "condition": "[parameters('deployMetricAlerts')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-metrics-{1}-{2}', parameters('namePrefix'), parameters('clusters')[copyIndex()].name, uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "clusterName": {
+            "value": "[parameters('clusters')[copyIndex()].name]"
+          },
+          "clusterId": {
+            "value": "[variables('clusterIds')[copyIndex()]]"
+          },
+          "nodeCount": {
+            "value": "[length(parameters('clusters')[copyIndex()].nodeNames)]"
+          },
+          "thresholds": {
+            "value": "[parameters('thresholds')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "12413028987063107092"
+            },
+            "description": "Metric alert rules for one Azure Local cluster (Microsoft.AzureStackHCI/clusters platform metrics)."
+          },
+          "parameters": {
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Prefix for resource names."
+              }
+            },
+            "clusterName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Azure Local cluster."
+              }
+            },
+            "clusterId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Azure Local cluster."
+              }
+            },
+            "nodeCount": {
+              "type": "int",
+              "minValue": 1,
+              "metadata": {
+                "description": "Number of nodes in the cluster (used for the N-1 memory threshold)."
+              }
+            },
+            "thresholds": {
+              "type": "object",
+              "metadata": {
+                "description": "Threshold object, see thresholdsType in main.bicep."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "metricNamespace": "Microsoft.AzureStackHCI/clusters",
+            "nMinusOneAuto": "[div(mul(sub(parameters('nodeCount'), 1), 100), parameters('nodeCount'))]",
+            "nMinusOneMemoryPercent": "[if(greater(parameters('thresholds').memoryPercentNMinusOne, 0), parameters('thresholds').memoryPercentNMinusOne, variables('nMinusOneAuto'))]",
+            "volumeLatencySeconds": "[json(format('{0}.{1}', div(parameters('thresholds').volumeLatencyMs, 1000), padLeft(string(mod(parameters('thresholds').volumeLatencyMs, 1000)), 3, '0')))]",
+            "vhdLatencySeconds": "[json(format('{0}.{1}', div(parameters('thresholds').vhdLatencyMs, 1000), padLeft(string(mod(parameters('thresholds').vhdLatencyMs, 1000)), 3, '0')))]",
+            "availableMemoryBytes": "[mul(parameters('thresholds').availableMemoryGB, 1073741824)]",
+            "splitByNode": [
+              {
+                "name": "ClusterNodeName",
+                "operator": "Include",
+                "values": [
+                  "*"
+                ]
+              }
+            ],
+            "splitByVolume": [
+              {
+                "name": "LUN",
+                "operator": "Include",
+                "values": [
+                  "*"
+                ]
+              }
+            ],
+            "splitByInstance": [
+              {
+                "name": "Instance",
+                "operator": "Include",
+                "values": [
+                  "*"
+                ]
+              }
+            ],
+            "rules": [
+              {
+                "key": "cpu-high",
+                "deploy": true,
+                "severity": 2,
+                "description": "[format('Azure Local {0}: node CPU above {1}% (15 min average).', parameters('clusterName'), parameters('thresholds').cpuPercent)]",
+                "metricName": "Hyper-V Hypervisor Logical Processor\\% Total Run Time",
+                "timeAggregation": "Average",
+                "operator": "GreaterThan",
+                "threshold": "[parameters('thresholds').cpuPercent]",
+                "windowSize": "PT15M",
+                "evaluationFrequency": "PT5M",
+                "dimensions": "[variables('splitByNode')]"
+              },
+              {
+                "key": "memory-high",
+                "deploy": true,
+                "severity": 1,
+                "description": "[format('Azure Local {0}: node memory above {1}% (15 min average).', parameters('clusterName'), parameters('thresholds').memoryPercentHigh)]",
+                "metricName": "ClusterNode Memory Usage",
+                "timeAggregation": "Average",
+                "operator": "GreaterThan",
+                "threshold": "[parameters('thresholds').memoryPercentHigh]",
+                "windowSize": "PT15M",
+                "evaluationFrequency": "PT5M",
+                "dimensions": "[variables('splitByNode')]"
+              },
+              {
+                "key": "memory-n-minus-1",
+                "deploy": "[greater(parameters('nodeCount'), 1)]",
+                "severity": 2,
+                "description": "[format('Azure Local {0}: node memory above {1}% for 1 hour. The cluster can no longer absorb a node failure or drain without overcommitting memory.', parameters('clusterName'), variables('nMinusOneMemoryPercent'))]",
+                "metricName": "ClusterNode Memory Usage",
+                "timeAggregation": "Average",
+                "operator": "GreaterThan",
+                "threshold": "[variables('nMinusOneMemoryPercent')]",
+                "windowSize": "PT1H",
+                "evaluationFrequency": "PT15M",
+                "dimensions": "[variables('splitByNode')]"
+              },
+              {
+                "key": "memory-available-low",
+                "deploy": true,
+                "severity": 1,
+                "description": "[format('Azure Local {0}: available memory on a node below {1} GB.', parameters('clusterName'), parameters('thresholds').availableMemoryGB)]",
+                "metricName": "Memory\\Available Bytes",
+                "timeAggregation": "Minimum",
+                "operator": "LessThan",
+                "threshold": "[variables('availableMemoryBytes')]",
+                "windowSize": "PT15M",
+                "evaluationFrequency": "PT5M",
+                "dimensions": "[variables('splitByNode')]"
+              },
+              {
+                "key": "storage-degraded",
+                "deploy": true,
+                "severity": 1,
+                "description": "[format('Azure Local {0}: failed or missing drives in the storage pool.', parameters('clusterName'))]",
+                "metricName": "Cluster Node Storage Degraded",
+                "timeAggregation": "Maximum",
+                "operator": "GreaterThan",
+                "threshold": 0,
+                "windowSize": "PT5M",
+                "evaluationFrequency": "PT1M",
+                "dimensions": []
+              },
+              {
+                "key": "volume-latency-read",
+                "deploy": true,
+                "severity": 2,
+                "description": "[format('Azure Local {0}: CSV read latency above {1} ms (15 min average).', parameters('clusterName'), parameters('thresholds').volumeLatencyMs)]",
+                "metricName": "Cluster CSVFS\\Avg. sec/Read",
+                "timeAggregation": "Average",
+                "operator": "GreaterThan",
+                "threshold": "[variables('volumeLatencySeconds')]",
+                "windowSize": "PT15M",
+                "evaluationFrequency": "PT5M",
+                "dimensions": "[variables('splitByVolume')]"
+              },
+              {
+                "key": "volume-latency-write",
+                "deploy": true,
+                "severity": 2,
+                "description": "[format('Azure Local {0}: CSV write latency above {1} ms (15 min average).', parameters('clusterName'), parameters('thresholds').volumeLatencyMs)]",
+                "metricName": "Cluster CSVFS\\Avg. sec/Write",
+                "timeAggregation": "Average",
+                "operator": "GreaterThan",
+                "threshold": "[variables('volumeLatencySeconds')]",
+                "windowSize": "PT15M",
+                "evaluationFrequency": "PT5M",
+                "dimensions": "[variables('splitByVolume')]"
+              },
+              {
+                "key": "vhd-latency",
+                "deploy": true,
+                "severity": 3,
+                "description": "[format('Azure Local {0}: VHD latency above {1} ms (15 min average). Points to a storage-starved or noisy VM.', parameters('clusterName'), parameters('thresholds').vhdLatencyMs)]",
+                "metricName": "Hyper-V Virtual Storage Device\\Latency",
+                "timeAggregation": "Average",
+                "operator": "GreaterThan",
+                "threshold": "[variables('vhdLatencySeconds')]",
+                "windowSize": "PT15M",
+                "evaluationFrequency": "PT5M",
+                "dimensions": "[variables('splitByInstance')]"
+              },
+              {
+                "key": "vm-memory-pressure",
+                "deploy": true,
+                "severity": 3,
+                "description": "[format('Azure Local {0}: Hyper-V dynamic memory pressure of a VM above {1}% (30 min average).', parameters('clusterName'), parameters('thresholds').vmMemoryPressurePercent)]",
+                "metricName": "Hyper-V Dynamic Memory VM\\Current Pressure",
+                "timeAggregation": "Average",
+                "operator": "GreaterThan",
+                "threshold": "[parameters('thresholds').vmMemoryPressurePercent]",
+                "windowSize": "PT30M",
+                "evaluationFrequency": "PT5M",
+                "dimensions": "[variables('splitByInstance')]"
+              }
+            ]
+          },
+          "resources": [
+            {
+              "copy": {
+                "name": "metricAlerts",
+                "count": "[length(variables('rules'))]"
+              },
+              "condition": "[variables('rules')[copyIndex()].deploy]",
+              "type": "Microsoft.Insights/metricAlerts",
+              "apiVersion": "2018-03-01",
+              "name": "[format('{0}-{1}-{2}', parameters('namePrefix'), parameters('clusterName'), variables('rules')[copyIndex()].key)]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "description": "[variables('rules')[copyIndex()].description]",
+                "severity": "[variables('rules')[copyIndex()].severity]",
+                "enabled": true,
+                "scopes": [
+                  "[parameters('clusterId')]"
+                ],
+                "evaluationFrequency": "[variables('rules')[copyIndex()].evaluationFrequency]",
+                "windowSize": "[variables('rules')[copyIndex()].windowSize]",
+                "autoMitigate": true,
+                "criteria": {
+                  "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+                  "allOf": [
+                    {
+                      "criterionType": "StaticThresholdCriterion",
+                      "name": "[variables('rules')[copyIndex()].key]",
+                      "metricNamespace": "[variables('metricNamespace')]",
+                      "metricName": "[variables('rules')[copyIndex()].metricName]",
+                      "dimensions": "[variables('rules')[copyIndex()].dimensions]",
+                      "operator": "[variables('rules')[copyIndex()].operator]",
+                      "threshold": "[variables('rules')[copyIndex()].threshold]",
+                      "timeAggregation": "[variables('rules')[copyIndex()].timeAggregation]",
+                      "skipMetricValidation": true
+                    }
+                  ]
+                },
+                "actions": []
+              }
+            }
+          ]
+        }
+      }
+    },
+    "eventCollection": {
+      "condition": "[and(parameters('deployEventCollection'), or(not(empty(variables('eventXPathQueries'))), not(empty(variables('nodePerformanceCounters')))))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-events-dcr-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "dcrName": {
+            "value": "[format('{0}-dcr-azurelocal-cluster-events', parameters('namePrefix'))]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "xPathQueries": {
+            "value": "[variables('eventXPathQueries')]"
+          },
+          "performanceCounters": {
+            "value": "[variables('nodePerformanceCounters')]"
+          },
+          "performanceCounterIntervalSeconds": {
+            "value": "[parameters('checkpointCounterIntervalSeconds')]"
+          },
+          "nodeNames": {
+            "value": "[variables('allNodeNames')]"
+          },
+          "clusterSubscriptionId": {
+            "value": "[parameters('clusterSubscriptionId')]"
+          },
+          "clusterResourceGroupName": {
+            "value": "[parameters('clusterResourceGroupName')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "8916772916151425013"
+            },
+            "description": "Supplemental data collection rule for node events and performance counters on Azure Local nodes, associated with every node. Leaves the Insights (AzureStackHCI-) DCR untouched."
+          },
+          "parameters": {
+            "dcrName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the data collection rule."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the DCR. Must be the region of the Log Analytics workspace."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace."
+              }
+            },
+            "xPathQueries": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "XPath queries for the Windows event logs to collect."
+              }
+            },
+            "performanceCounters": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "defaultValue": [],
+              "metadata": {
+                "description": "Performance counters to collect, for example '\\Hyper-V Virtual Storage Device(*)\\Latency'. Empty = no counters."
+              }
+            },
+            "performanceCounterIntervalSeconds": {
+              "type": "int",
+              "defaultValue": 300,
+              "minValue": 10,
+              "metadata": {
+                "description": "Sampling interval of the performance counters in seconds."
+              }
+            },
+            "nodeNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Arc machine names of all cluster nodes."
+              }
+            },
+            "clusterSubscriptionId": {
+              "type": "string",
+              "metadata": {
+                "description": "Subscription of the cluster resource group."
+              }
+            },
+            "clusterResourceGroupName": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource group with the Arc machines of the nodes."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "eventDataSources": "[if(empty(parameters('xPathQueries')), createObject(), createObject('windowsEventLogs', createArray(createObject('name', 'azureLocalClusterEvents', 'streams', createArray('Microsoft-Event'), 'xPathQueries', parameters('xPathQueries')))))]",
+            "counterDataSources": "[if(empty(parameters('performanceCounters')), createObject(), createObject('performanceCounters', createArray(createObject('name', 'azureLocalNodeCounters', 'streams', createArray('Microsoft-Perf'), 'samplingFrequencyInSeconds', parameters('performanceCounterIntervalSeconds'), 'counterSpecifiers', parameters('performanceCounters')))))]",
+            "streams": "[concat(if(empty(parameters('xPathQueries')), createArray(), createArray('Microsoft-Event')), if(empty(parameters('performanceCounters')), createArray(), createArray('Microsoft-Perf')))]"
+          },
+          "resources": {
+            "dcr": {
+              "type": "Microsoft.Insights/dataCollectionRules",
+              "apiVersion": "2023-03-11",
+              "name": "[parameters('dcrName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "Windows",
+              "properties": {
+                "description": "Node events and performance counters from Azure Local nodes. Supplements the AzureStackHCI- Insights DCR.",
+                "dataSources": "[union(variables('eventDataSources'), variables('counterDataSources'))]",
+                "destinations": {
+                  "logAnalytics": [
+                    {
+                      "name": "workspace",
+                      "workspaceResourceId": "[parameters('workspaceId')]"
+                    }
+                  ]
+                },
+                "dataFlows": [
+                  {
+                    "streams": "[variables('streams')]",
+                    "destinations": [
+                      "workspace"
+                    ]
+                  }
+                ]
+              }
+            },
+            "associations": {
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "[take(format('dcra-{0}', uniqueString(parameters('dcrName'), parameters('clusterResourceGroupName'))), 64)]",
+              "subscriptionId": "[parameters('clusterSubscriptionId')]",
+              "resourceGroup": "[parameters('clusterResourceGroupName')]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "associationName": {
+                    "value": "[format('{0}-assoc', parameters('dcrName'))]"
+                  },
+                  "dataCollectionRuleId": {
+                    "value": "[resourceId('Microsoft.Insights/dataCollectionRules', parameters('dcrName'))]"
+                  },
+                  "nodeNames": {
+                    "value": "[parameters('nodeNames')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "languageVersion": "2.0",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.48.1.52935",
+                      "templateHash": "8816555998860821211"
+                    },
+                    "description": "Associates a data collection rule with Azure Local nodes (Microsoft.HybridCompute/machines). Deploy to the resource group of the nodes."
+                  },
+                  "parameters": {
+                    "associationName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Name of the association."
+                      }
+                    },
+                    "dataCollectionRuleId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Resource ID of the data collection rule."
+                      }
+                    },
+                    "nodeNames": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "description": "Arc machine names of the nodes."
+                      }
+                    }
+                  },
+                  "resources": {
+                    "nodes": {
+                      "copy": {
+                        "name": "nodes",
+                        "count": "[length(parameters('nodeNames'))]"
+                      },
+                      "existing": true,
+                      "type": "Microsoft.HybridCompute/machines",
+                      "apiVersion": "2024-07-10",
+                      "name": "[parameters('nodeNames')[copyIndex()]]"
+                    },
+                    "associations": {
+                      "copy": {
+                        "name": "associations",
+                        "count": "[length(parameters('nodeNames'))]"
+                      },
+                      "type": "Microsoft.Insights/dataCollectionRuleAssociations",
+                      "apiVersion": "2023-03-11",
+                      "scope": "[resourceId('Microsoft.HybridCompute/machines', parameters('nodeNames')[copyIndex()])]",
+                      "name": "[parameters('associationName')]",
+                      "properties": {
+                        "description": "Azure Local failover clustering and Hyper-V event collection.",
+                        "dataCollectionRuleId": "[parameters('dataCollectionRuleId')]"
+                      }
+                    }
+                  }
+                }
+              },
+              "dependsOn": [
+                "dcr"
+              ]
+            }
+          },
+          "outputs": {
+            "id": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the data collection rule."
+              },
+              "value": "[resourceId('Microsoft.Insights/dataCollectionRules', parameters('dcrName'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "workspace"
+      ]
+    },
+    "eventLogAlerts": {
+      "condition": "[and(parameters('deployLogAlertRules'), parameters('deployEventAlerts'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-event-alerts-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "identityId": {
+            "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "criticalEventFilter": {
+            "value": "[variables('criticalEventFilter')]"
+          },
+          "warningEventFilter": {
+            "value": "[variables('warningEventFilter')]"
+          },
+          "criticalEventSummary": {
+            "value": "[variables('criticalEventSummary')]"
+          },
+          "warningEventSummary": {
+            "value": "[variables('warningEventSummary')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "3873007863534353928"
+            },
+            "description": "Log search alerts on the node events collected by the supplemental DCR: failover clustering, Hyper-V, unexpected restarts, storage and other node events."
+          },
+          "parameters": {
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Prefix for resource names."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the alert rules (region of the workspace)."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "identityId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "criticalEventFilter": {
+              "type": "string",
+              "metadata": {
+                "description": "KQL condition on the Event table for the events that raise a Sev1 alert. Empty = no Sev1 rule."
+              }
+            },
+            "warningEventFilter": {
+              "type": "string",
+              "metadata": {
+                "description": "KQL condition on the Event table for the events that raise a Sev2 alert. Empty = no Sev2 rule."
+              }
+            },
+            "criticalEventSummary": {
+              "type": "string",
+              "metadata": {
+                "description": "Readable list of the Sev1 events, for the rule description."
+              }
+            },
+            "warningEventSummary": {
+              "type": "string",
+              "metadata": {
+                "description": "Readable list of the Sev2 events, for the rule description."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "baseQuery": "// Events from the Azure Local nodes, collected by the supplemental DCR: failover clustering,\n// Hyper-V, unexpected restarts, storage stalls and the other node events. The filter is built\n// from the event parameters at deployment time. Every condition names its log and, for a shared\n// log such as System, its provider, so an event ID only matches in the log it was meant for.\nEvent\n| where {{EVENT_FILTER}}\n// Ignore only the known transient CSV auto-pause code; keep other 5120 failures alertable.\n| where not (\n    EventLog == \"System\"\n    and Source == \"Microsoft-Windows-FailoverClustering\"\n    and EventID == 5120\n    and coalesce(tolower(RenderedDescription), \"\") contains \"c0130021\"\n)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(replace_string(Source, \"Microsoft-Windows-\", \"\"), \"/\", tostring(EventID))\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "rules": [
+              {
+                "key": "cluster-events-critical",
+                "deploy": "[not(empty(parameters('criticalEventFilter')))]",
+                "severity": 1,
+                "displayName": "Azure Local - critical node events",
+                "description": "[format('Node out of the cluster, quorum loss, CSV I/O problems, critical Hyper-V VM failures, Storage Spaces metadata or all-copy write failures, unexpected restarts or bugchecks. Events: {0}.', parameters('criticalEventSummary'))]",
+                "query": "[replace(variables('baseQuery'), '{{EVENT_FILTER}}', parameters('criticalEventFilter'))]"
+              },
+              {
+                "key": "cluster-events-warning",
+                "deploy": "[not(empty(parameters('warningEventFilter')))]",
+                "severity": 2,
+                "displayName": "Azure Local - cluster, VM and storage events",
+                "description": "[format('Cluster resource, role or network failures, guest OS crashes, storage stalls, checkpoint or live migration failures. Events: {0}.', parameters('warningEventSummary'))]",
+                "query": "[replace(variables('baseQuery'), '{{EVENT_FILTER}}', parameters('warningEventFilter'))]"
+              }
+            ]
+          },
+          "resources": [
+            {
+              "copy": {
+                "name": "eventAlerts",
+                "count": "[length(variables('rules'))]"
+              },
+              "condition": "[variables('rules')[copyIndex()].deploy]",
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-{1}', parameters('namePrefix'), variables('rules')[copyIndex()].key)]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "[variables('rules')[copyIndex()].displayName]",
+                "description": "[variables('rules')[copyIndex()].description]",
+                "severity": "[variables('rules')[copyIndex()].severity]",
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT5M",
+                "windowSize": "PT15M",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('rules')[copyIndex()].query]",
+                      "timeAggregation": "Total",
+                      "metricMeasureColumn": "EventCount",
+                      "operator": "GreaterThan",
+                      "threshold": 0,
+                      "dimensions": [
+                        {
+                          "name": "NodeName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        },
+                        {
+                          "name": "EventIdText",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "actionGroup",
+        "alertIdentity",
+        "alertIdentityWorkspaceReader",
+        "workspace"
+      ]
+    },
+    "defenderAsrAlerts": {
+      "condition": "[and(and(parameters('deployLogAlertRules'), parameters('deployEventAlerts')), parameters('deployDefenderAsrMonitoring'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-asr-alerts-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "identityId": {
+            "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "auditOnlyRuleIds": {
+            "value": "[parameters('defenderAsrAuditOnlyRuleIds')]"
+          },
+          "blockExcludedRuleIds": {
+            "value": "[parameters('defenderAsrBlockExcludedRuleIds')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "5053451619820349895"
+            },
+            "description": "Log search alerts on Microsoft Defender attack surface reduction (ASR) events from the Azure Local nodes: blocks (1121) and rules that are set to Block (5007)."
+          },
+          "parameters": {
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Prefix for resource names."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the alert rules (region of the workspace)."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "identityId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "auditOnlyRuleIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "ASR rules that must stay in Audit. Empty = every ASR rule."
+              }
+            },
+            "blockExcludedRuleIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "ASR rules whose blocks do not raise an alert."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "$fxv#0": "// Microsoft Defender event 5007: a Defender setting changed. Fires when an attack surface reduction\n// rule from the audit-only list is set to Block (0x1), for example by an Intune or Defender for\n// Endpoint policy (shown as \"SCC\" in the event). The Azure Local security baseline keeps rule\n// d1e49aac in Audit (0x2); in Block, the next solution update fails in Cluster-Aware Updating.\n// An empty list watches every ASR rule.\nlet auditOnlyRules = dynamic([{{AUDIT_ONLY_RULE_IDS}}]);\nEvent\n| where EventLog == \"Microsoft-Windows-Windows Defender/Operational\" and EventID == 5007\n| extend NewValue = extract(@\"New value:\\s*([^\\r\\n]+)\", 1, RenderedDescription)\n| where NewValue contains @\"\\ASR\\Rules\\\" and NewValue matches regex @\"=\\s*0x1\\s*$\"\n| extend RuleId = tolower(extract(@\"ASR\\\\Rules\\\\([0-9A-Fa-f-]{36})\", 1, NewValue)),\n         SettingSource = extract(@\"^([^\\\\]+)\\\\\", 1, NewValue),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where array_length(auditOnlyRules) == 0 or RuleId in (auditOnlyRules)\n| summarize EventCount = count() by NodeName, RuleId, SettingSource\n",
+            "$fxv#1": "// Microsoft Defender event 1121: an attack surface reduction (ASR) rule blocked an action on a node.\n// On Azure Local, a block by rule d1e49aac (process creations from PSExec and WMI) stops the\n// Cluster-Aware Updating step of a solution update. Rules in the exclusion list are ignored.\nlet excludedRules = dynamic([{{EXCLUDED_RULE_IDS}}]);\nEvent\n| where EventLog == \"Microsoft-Windows-Windows Defender/Operational\" and EventID == 1121\n| extend RuleId = tolower(extract(@\"\\bID:\\s*([0-9A-Fa-f-]{36})\", 1, RenderedDescription)),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where RuleId !in (excludedRules)\n| summarize EventCount = count() by NodeName, RuleId\n",
+            "auditOnlyList": "[join(map(parameters('auditOnlyRuleIds'), lambda('id', format('\"{0}\"', toLower(lambdaVariables('id'))))), ', ')]",
+            "excludedList": "[join(map(parameters('blockExcludedRuleIds'), lambda('id', format('\"{0}\"', toLower(lambdaVariables('id'))))), ', ')]",
+            "rules": [
+              {
+                "key": "defender-asr-rule-set-to-block",
+                "displayName": "Azure Local - ASR rule set to Block",
+                "description": "A Defender policy set an attack surface reduction rule that must stay in Audit on Azure Local to Block (event 5007). With the PSExec and WMI rule (d1e49aac) in Block, the next solution update fails in Cluster-Aware Updating. Fix it in the policy that sets it (Intune or Defender for Endpoint), not on the node.",
+                "query": "[replace(variables('$fxv#0'), '{{AUDIT_ONLY_RULE_IDS}}', variables('auditOnlyList'))]",
+                "dimensions": [
+                  "NodeName",
+                  "RuleId",
+                  "SettingSource"
+                ]
+              },
+              {
+                "key": "defender-asr-block",
+                "displayName": "Azure Local - ASR rule blocked an action",
+                "description": "A Defender attack surface reduction rule blocked an action on an Azure Local node (event 1121). During an update, a block of WmiPrvSE.exe starting InstallMsuFiles.ps1 (rule d1e49aac) is the reason Cluster-Aware Updating fails. Note: a block during the maintenance window is not notified when an alert processing rule suppresses notifications then.",
+                "query": "[replace(variables('$fxv#1'), '{{EXCLUDED_RULE_IDS}}', variables('excludedList'))]",
+                "dimensions": [
+                  "NodeName",
+                  "RuleId"
+                ]
+              }
+            ]
+          },
+          "resources": {
+            "asrAlerts": {
+              "copy": {
+                "name": "asrAlerts",
+                "count": "[length(variables('rules'))]"
+              },
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-{1}', parameters('namePrefix'), variables('rules')[copyIndex()].key)]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "[variables('rules')[copyIndex()].displayName]",
+                "description": "[variables('rules')[copyIndex()].description]",
+                "severity": 2,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT5M",
+                "windowSize": "PT15M",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "copy": [
+                        {
+                          "name": "dimensions",
+                          "count": "[length(variables('rules')[copyIndex()].dimensions)]",
+                          "input": {
+                            "name": "[variables('rules')[copyIndex()].dimensions[copyIndex('dimensions')]]",
+                            "operator": "Include",
+                            "values": [
+                              "*"
+                            ]
+                          }
+                        }
+                      ],
+                      "query": "[variables('rules')[copyIndex()].query]",
+                      "timeAggregation": "Total",
+                      "metricMeasureColumn": "EventCount",
+                      "operator": "GreaterThan",
+                      "threshold": 0,
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "actionGroup",
+        "alertIdentity",
+        "alertIdentityWorkspaceReader",
+        "workspace"
+      ]
+    },
+    "hardwareErrorAlerts": {
+      "condition": "[and(and(parameters('deployLogAlertRules'), parameters('deployEventAlerts')), parameters('deployHardwareErrorMonitoring'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-hw-alerts-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "identityId": {
+            "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "correctedErrorThreshold": {
+            "value": "[parameters('hardwareCorrectedErrorThreshold')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "7643716618485610057"
+            },
+            "description": "Log search alerts on WHEA-Logger hardware errors from the Azure Local nodes: fatal errors (Sev1) and a pile-up of corrected errors (Sev2)."
+          },
+          "parameters": {
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Prefix for resource names."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the alert rules (region of the workspace)."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "identityId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "correctedErrorThreshold": {
+              "type": "int",
+              "minValue": 1,
+              "metadata": {
+                "description": "Number of corrected hardware errors per node and event ID within 24 hours that raises the Sev2 alert."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "$fxv#0": "// WHEA-Logger errors on a node: a fatal hardware error, for example 18 (processor) or 46 (memory).\n// Windows writes it at the next start, after the node went down. Filtered on level instead of\n// event ID, so a fatal error with an ID that is not listed here is caught too.\nEvent\n| where EventLog == \"System\" and Source in (\"Microsoft-Windows-WHEA-Logger\") and EventLevelName in (\"Error\", \"Critical\")\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(\"WHEA-Logger/\", tostring(EventID))\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "$fxv#1": "// WHEA-Logger warnings on a node: corrected hardware errors, for example 17 (PCI Express),\n// 19 (processor) or 47 (memory). A single one is harmless. A series on the same node can announce\n// a failing DIMM, processor or PCIe device before it takes the node down.\nEvent\n| where EventLog == \"System\" and Source in (\"Microsoft-Windows-WHEA-Logger\") and EventLevelName == \"Warning\"\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(\"WHEA-Logger/\", tostring(EventID))\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "rules": [
+              {
+                "key": "hardware-errors-fatal",
+                "severity": 1,
+                "displayName": "Azure Local - fatal hardware error",
+                "description": "WHEA-Logger reported a fatal hardware error on an Azure Local node, for example 18 (processor) or 46 (memory). Windows logs it at the next start, so the node already went down once. Open a hardware case before the next failure.",
+                "query": "[variables('$fxv#0')]",
+                "evaluationFrequency": "PT5M",
+                "windowSize": "PT15M",
+                "operator": "GreaterThan",
+                "threshold": 0
+              },
+              {
+                "key": "hardware-errors-corrected",
+                "severity": 2,
+                "displayName": "Azure Local - corrected hardware errors piling up",
+                "description": "[format('At least {0} corrected hardware errors of the same type on an Azure Local node within 24 hours (WHEA-Logger warnings, for example 17 PCI Express, 19 processor or 47 memory). Check the component in the event and the BMC log.', parameters('correctedErrorThreshold'))]",
+                "query": "[variables('$fxv#1')]",
+                "evaluationFrequency": "PT1H",
+                "windowSize": "P1D",
+                "operator": "GreaterThanOrEqual",
+                "threshold": "[parameters('correctedErrorThreshold')]"
+              }
+            ]
+          },
+          "resources": [
+            {
+              "copy": {
+                "name": "hardwareAlerts",
+                "count": "[length(variables('rules'))]"
+              },
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-{1}', parameters('namePrefix'), variables('rules')[copyIndex()].key)]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "[variables('rules')[copyIndex()].displayName]",
+                "description": "[variables('rules')[copyIndex()].description]",
+                "severity": "[variables('rules')[copyIndex()].severity]",
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "[variables('rules')[copyIndex()].evaluationFrequency]",
+                "windowSize": "[variables('rules')[copyIndex()].windowSize]",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('rules')[copyIndex()].query]",
+                      "timeAggregation": "Total",
+                      "metricMeasureColumn": "EventCount",
+                      "operator": "[variables('rules')[copyIndex()].operator]",
+                      "threshold": "[variables('rules')[copyIndex()].threshold]",
+                      "dimensions": [
+                        {
+                          "name": "NodeName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        },
+                        {
+                          "name": "EventIdText",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "actionGroup",
+        "alertIdentity",
+        "alertIdentityWorkspaceReader",
+        "workspace"
+      ]
+    },
+    "checkpointAlerts": {
+      "condition": "[and(parameters('deployCheckpointMonitoring'), parameters('deployEventCollection'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-checkpoints-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "identityId": {
+            "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "minAgeHours": {
+            "value": "[parameters('checkpointAlertAfterHours')]"
+          },
+          "maxAgeDays": {
+            "value": "[parameters('checkpointMaxAgeDays')]"
+          },
+          "counterIntervalSeconds": {
+            "value": "[parameters('checkpointCounterIntervalSeconds')]"
+          },
+          "excludedVmNames": {
+            "value": "[parameters('checkpointExcludedVmNames')]"
+          },
+          "deployAlertRule": {
+            "value": "[parameters('deployLogAlertRules')]"
+          },
+          "deployWorkbook": {
+            "value": true
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "5633084969586395595"
+            },
+            "description": "Leftover checkpoints on Azure Local: a log search alert on VMs that keep running on an .avhdx, and a workbook with how long each VM has been on its checkpoint. Both read the Hyper-V Virtual Storage Device counter that the supplemental DCR collects."
+          },
+          "parameters": {
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Prefix for resource names."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the alert rule and the workbook (region of the workspace)."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "identityId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "minAgeHours": {
+              "type": "int",
+              "minValue": 1,
+              "maxValue": 46,
+              "metadata": {
+                "description": "Hours a VM disk must run on an .avhdx before the alert fires. A log search alert looks back at most 48 hours, so at most 46."
+              }
+            },
+            "maxAgeDays": {
+              "type": "int",
+              "minValue": 1,
+              "metadata": {
+                "description": "Age in days that the workbook marks as too old."
+              }
+            },
+            "counterIntervalSeconds": {
+              "type": "int",
+              "metadata": {
+                "description": "Sampling interval of the counter in seconds. A disk counts as current when it had a sample in the last three intervals (at least 30 minutes)."
+              }
+            },
+            "excludedVmNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "VMs that may keep a checkpoint, for example a test VM with a deliberate baseline. Matched on the VM name read from the disk file name, case-insensitive."
+              }
+            },
+            "deployAlertRule": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Deploy the alert rule."
+              }
+            },
+            "deployWorkbook": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Deploy the workbook."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "$fxv#0": "// Leftover checkpoints: VMs with a disk that has been running on an .avhdx for {{MIN_AGE_HOURS}} hours or longer.\n// Hyper-V does not log the creation of a checkpoint. But every virtual disk in use is an instance\n// of the \"Hyper-V Virtual Storage Device\" counter, named after its file, and on a checkpoint that\n// file is the .avhdx. A checkpoint of a backup or replication job lives for minutes to hours; one\n// that is still there after {{MIN_AGE_HOURS}} hours was left behind. Replica VMs are off and have no instance.\n// The instance name is the file path with \"\\\" replaced by \"-\". The VM name is read from the file\n// name (<vm>-OSdisk-..., <vm>-datadisk-..., <vm>dataDisk01..., <vm>-<guid>-...-OSDisk-...). When that\n// fails, the whole instance name is used, so a disk is never missed.\nlet excludedVms = dynamic([{{EXCLUDED_VM_NAMES}}]);\nPerf\n| where ObjectName == \"Hyper-V Virtual Storage Device\" and InstanceName endswith \".avhdx\"\n| summarize FirstSeen = min(TimeGenerated), arg_max(TimeGenerated, Computer) by InstanceName\n| where TimeGenerated > ago({{RECENT_MINUTES}}m) and FirstSeen < ago({{MIN_AGE_HOURS}}h)\n| extend VMName = extract(@\"(?i)ClusterStorage-[^-]+-[0-9a-f]+-(.+?)(?:-?(?:osdisk|datadisk)|-[0-9a-f]{8}-)\", 1, InstanceName)\n| extend VMName = iff(isempty(VMName), InstanceName, VMName)\n| where tolower(VMName) !in (excludedVms)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n// No datetime column in the result: the alert service would treat it as the time bin.\n| summarize Disks = count() by VMName, NodeName\n",
+            "$fxv#1": "// Every VM that runs on an .avhdx (checkpoint) right now, with how long it has been on it.\n// Used by the \"leftover checkpoints\" workbook. OnCheckpointSince is the first sample in the last\n// 30 days: right after the first deployment, older checkpoints look as young as the collection.\n// See checkpoint-avhdx.kql for how the VM name is read from the counter instance.\nlet maxAgeDays = {{MAX_AGE_DAYS}};\nPerf\n| where TimeGenerated > ago(30d)\n| where ObjectName == \"Hyper-V Virtual Storage Device\" and InstanceName endswith \".avhdx\"\n| summarize FirstSeen = min(TimeGenerated), arg_max(TimeGenerated, Computer) by InstanceName\n| where TimeGenerated > ago({{RECENT_MINUTES}}m)\n| extend VMName = extract(@\"(?i)ClusterStorage-[^-]+-[0-9a-f]+-(.+?)(?:-?(?:osdisk|datadisk)|-[0-9a-f]{8}-)\", 1, InstanceName)\n| extend VMName = iff(isempty(VMName), InstanceName, VMName)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| summarize Disks = count(), OnCheckpointSince = min(FirstSeen) by VMName, NodeName\n| extend AgeDays = round((now() - OnCheckpointSince) / 1d, 1)\n| extend Status = iff(AgeDays > maxAgeDays, strcat(\"Older than \", maxAgeDays, \" days\"), \"\")\n| order by AgeDays desc\n",
+            "recentMinutes": "[max(30, div(mul(parameters('counterIntervalSeconds'), 3), 60))]",
+            "excludedList": "[join(map(parameters('excludedVmNames'), lambda('n', format('\"{0}\"', toLower(lambdaVariables('n'))))), ', ')]",
+            "alertQuery": "[replace(replace(replace(variables('$fxv#0'), '{{MIN_AGE_HOURS}}', string(parameters('minAgeHours'))), '{{RECENT_MINUTES}}', string(variables('recentMinutes'))), '{{EXCLUDED_VM_NAMES}}', variables('excludedList'))]",
+            "overviewQuery": "[replace(replace(variables('$fxv#1'), '{{MAX_AGE_DAYS}}', string(parameters('maxAgeDays'))), '{{RECENT_MINUTES}}', string(variables('recentMinutes')))]",
+            "workbookContent": {
+              "version": "Notebook/1.0",
+              "items": [
+                {
+                  "type": 1,
+                  "name": "intro",
+                  "content": {
+                    "json": "[format('## Leftover checkpoints\n\nVMs with a disk on an `.avhdx` (checkpoint) right now, and since when. Backup and replication checkpoints disappear within hours. A VM that stays on its checkpoint for more than {0} days is marked in **Status**.\n\nSince = the first sample of the *Hyper-V Virtual Storage Device* counter in the last 30 days. Right after the first deployment, older checkpoints look as young as the collection. Who created a checkpoint is not logged by Hyper-V; check the name and type with `Get-VMSnapshot`.', parameters('maxAgeDays'))]"
+                  }
+                },
+                {
+                  "type": 3,
+                  "name": "avhdx-per-vm",
+                  "content": {
+                    "version": "KqlItem/1.0",
+                    "query": "[variables('overviewQuery')]",
+                    "size": 0,
+                    "title": "VMs on a checkpoint",
+                    "noDataMessage": "No VM runs on an .avhdx.",
+                    "timeContext": {
+                      "durationMs": 2592000000
+                    },
+                    "queryType": 0,
+                    "resourceType": "microsoft.operationalinsights/workspaces",
+                    "crossComponentResources": [
+                      "[parameters('workspaceId')]"
+                    ]
+                  }
+                }
+              ],
+              "fallbackResourceIds": [
+                "[parameters('workspaceId')]"
+              ],
+              "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+            }
+          },
+          "resources": {
+            "checkpointAlert": {
+              "condition": "[parameters('deployAlertRule')]",
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-checkpoint-avhdx', parameters('namePrefix'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "[format('Azure Local - VM running on a checkpoint for {0} hours', parameters('minAgeHours'))]",
+                "description": "[format('A VM on an Azure Local node has had a disk on an .avhdx (checkpoint) for at least {0} hours. Backup and replication checkpoints are gone within hours, so this one was left behind: a failed job or a manual checkpoint nobody removed. Every read and write goes through the extra layer, and the merge gets bigger every day. Check with Get-VMSnapshot (Recovery = backup, Standard = manual) outside backup windows, and remove it one VM at a time outside peak hours. An .avhdx without a checkpoint: do not merge it yourself, ask your backup vendor first. The workbook \"Azure Local - leftover checkpoints\" shows how long each VM has been on its checkpoint.', parameters('minAgeHours'))]",
+                "severity": 2,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT1H",
+                "windowSize": "P2D",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('alertQuery')]",
+                      "timeAggregation": "Total",
+                      "metricMeasureColumn": "Disks",
+                      "operator": "GreaterThan",
+                      "threshold": 0,
+                      "dimensions": [
+                        {
+                          "name": "VMName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        },
+                        {
+                          "name": "NodeName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            },
+            "workbook": {
+              "condition": "[parameters('deployWorkbook')]",
+              "type": "Microsoft.Insights/workbooks",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, parameters('namePrefix'), 'azure-local-leftover-checkpoints')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "shared",
+              "properties": {
+                "displayName": "Azure Local - leftover checkpoints",
+                "category": "workbook",
+                "sourceId": "[toLower(parameters('workspaceId'))]",
+                "version": "Notebook/1.0",
+                "serializedData": "[string(variables('workbookContent'))]"
+              }
+            }
+          },
+          "outputs": {
+            "workbookId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the workbook."
+              },
+              "value": "[if(parameters('deployWorkbook'), resourceId('Microsoft.Insights/workbooks', guid(resourceGroup().id, parameters('namePrefix'), 'azure-local-leftover-checkpoints')), '')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "actionGroup",
+        "alertIdentity",
+        "alertIdentityWorkspaceReader",
+        "workspace"
+      ]
+    },
+    "heartbeatAlert": {
+      "condition": "[and(parameters('deployLogAlertRules'), parameters('deployHeartbeatAlert'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-heartbeat-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('{0}-node-heartbeat-missing', parameters('namePrefix'))]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "identityId": {
+            "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "nodeNames": {
+            "value": "[variables('allNodeNames')]"
+          },
+          "thresholdMinutes": {
+            "value": "[parameters('thresholds').heartbeatMinutes]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "16116034011551270304"
+            },
+            "description": "Alerts when an Azure Local node stops sending Azure Monitor Agent heartbeats. Nodes that are completely missing from the workspace are detected as well."
+          },
+          "parameters": {
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the alert rule."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the alert rule (region of the workspace)."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "identityId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "nodeNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Arc machine names (host names) of all nodes."
+              }
+            },
+            "thresholdMinutes": {
+              "type": "int",
+              "metadata": {
+                "description": "Minutes without a heartbeat before the alert fires."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "$fxv#0": "// Minutes since the last Azure Monitor Agent heartbeat per Azure Local node.\n// Nodes without any heartbeat in the query window get 9999, so a node that is\n// completely gone is still reported. The node list is filled in at deployment time.\nlet expectedNodes = dynamic([{{NODE_NAMES}}]);\nlet lastSeen = Heartbeat\n    | extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n    | where NodeName in (expectedNodes)\n    | summarize LastHeartbeat = max(TimeGenerated) by NodeName;\nprint NodeName = expectedNodes\n| mv-expand NodeName to typeof(string)\n| join kind=leftouter lastSeen on NodeName\n| extend MinutesSinceLastHeartbeat = iff(isnull(LastHeartbeat), long(9999), datetime_diff('minute', now(), LastHeartbeat))\n| project NodeName, MinutesSinceLastHeartbeat\n",
+            "nodeList": "[join(map(parameters('nodeNames'), lambda('n', format('''{0}''', toLower(lambdaVariables('n'))))), ', ')]",
+            "query": "[replace(variables('$fxv#0'), '{{NODE_NAMES}}', variables('nodeList'))]"
+          },
+          "resources": {
+            "heartbeatAlert": {
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "Azure Local - node heartbeat missing",
+                "description": "[format('An Azure Local node has not sent an Azure Monitor Agent heartbeat for more than {0} minutes (node down, isolated, or agent not running).', parameters('thresholdMinutes'))]",
+                "severity": 1,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT5M",
+                "windowSize": "PT1H",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('query')]",
+                      "timeAggregation": "Maximum",
+                      "metricMeasureColumn": "MinutesSinceLastHeartbeat",
+                      "operator": "GreaterThan",
+                      "threshold": "[parameters('thresholdMinutes')]",
+                      "dimensions": [
+                        {
+                          "name": "NodeName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "actionGroup",
+        "alertIdentity",
+        "alertIdentityWorkspaceReader",
+        "workspace"
+      ]
+    },
+    "resourceHealthAlert": {
+      "condition": "[parameters('deployResourceHealthAlert')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-resourcehealth-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('{0}-arc-resource-bridge-health', parameters('namePrefix'))]"
+          },
+          "scopes": {
+            "value": [
+              "[variables('clusterResourceGroupId')]"
+            ]
+          },
+          "resourceTypes": {
+            "value": "[parameters('resourceHealthResourceTypes')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "11947224674354658811"
+            },
+            "description": "Resource Health alert for the Arc resource bridge (and optionally other resource types) of Azure Local."
+          },
+          "parameters": {
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the alert rule."
+              }
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Scopes (resource group IDs) the alert covers."
+              }
+            },
+            "resourceTypes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minLength": 1,
+              "metadata": {
+                "description": "Resource types to alert on, for example Microsoft.ResourceConnector/appliances."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "resources": {
+            "resourceHealthAlert": {
+              "type": "Microsoft.Insights/activityLogAlerts",
+              "apiVersion": "2020-10-01",
+              "name": "[parameters('name')]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "description": "An Azure Local Arc resource bridge (or other listed resource) became unavailable or degraded. VM management from Azure is affected.",
+                "enabled": true,
+                "scopes": "[parameters('scopes')]",
+                "condition": {
+                  "allOf": [
+                    {
+                      "field": "category",
+                      "equals": "ResourceHealth"
+                    },
+                    {
+                      "copy": [
+                        {
+                          "name": "anyOf",
+                          "count": "[length(parameters('resourceTypes'))]",
+                          "input": {
+                            "field": "resourceType",
+                            "equals": "[parameters('resourceTypes')[copyIndex('anyOf')]]"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "field": "properties.currentHealthStatus",
+                          "equals": "Unavailable"
+                        },
+                        {
+                          "field": "properties.currentHealthStatus",
+                          "equals": "Degraded"
+                        }
+                      ]
+                    },
+                    {
+                      "field": "status",
+                      "equals": "Active"
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    {
+                      "actionGroupId": "[parameters('actionGroupId')]"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "actionGroup"
+      ]
+    },
+    "vmStateAlert": {
+      "condition": "[and(parameters('deployLogAlertRules'), parameters('deployVmStateAlert'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-vmstate-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('{0}-vm-state', parameters('namePrefix'))]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "resourceGroupNames": {
+            "value": [
+              "[parameters('clusterResourceGroupName')]"
+            ]
+          },
+          "identityId": {
+            "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "alertPowerStates": {
+            "value": "[parameters('vmAlertPowerStates')]"
+          },
+          "checkGuestAgent": {
+            "value": "[parameters('vmAlertOnGuestAgent')]"
+          },
+          "excludedVmNames": {
+            "value": "[parameters('vmExcludedNames')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "16899601180431193953"
+            },
+            "description": "Alerts on Azure Local VM state (power state, provisioning state, guest agent) via an Azure Resource Graph query in a log search alert that runs as the shared alert identity (Reader on the cluster resource group, see main.bicep)."
+          },
+          "parameters": {
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the alert rule."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the alert rule (region of the workspace)."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace (scope of the rule)."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "identityId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "resourceGroupNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Resource groups that contain the Azure Local VMs."
+              }
+            },
+            "alertPowerStates": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Power states that raise an alert."
+              }
+            },
+            "checkGuestAgent": {
+              "type": "bool",
+              "metadata": {
+                "description": "Also alert when the guest agent is not Connected."
+              }
+            },
+            "excludedVmNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "VM names to exclude."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "resourceGroupList": "[join(map(parameters('resourceGroupNames'), lambda('rg', format('''{0}''', toLower(lambdaVariables('rg'))))), ', ')]",
+            "powerStateList": "[join(map(parameters('alertPowerStates'), lambda('s', format('''{0}''', lambdaVariables('s')))), ', ')]",
+            "excludedList": "[join(map(parameters('excludedVmNames'), lambda('v', format('''{0}''', toLower(lambdaVariables('v'))))), ', ')]",
+            "queryTemplate": "// Azure Local VMs (Microsoft.AzureStackHCI/virtualMachineInstances) in an unexpected state.\n// Runs against Azure Resource Graph through arg(\"\"). Placeholders are filled in at deployment time.\n// Test it first in Resource Graph Explorer (without the arg(\"\"). prefix).\narg(\"\").Resources\n| where type =~ 'microsoft.azurestackhci/virtualmachineinstances'\n| where resourceGroup in~ (dynamic([{{RESOURCE_GROUPS}}]))\n| extend vmName = tolower(tostring(split(id, '/')[8]))\n| where vmName !in~ (dynamic([{{EXCLUDED_VMS}}]))\n| extend powerState = tostring(properties.status.powerState),\n         provisioningState = tostring(properties.provisioningState),\n         guestAgent = tostring(properties.instanceView.vmAgent.statuses[0].displayStatus)\n| extend problem = case(\n    provisioningState =~ 'Failed', 'ProvisioningFailed',\n    powerState in~ (dynamic([{{POWER_STATES}}])), strcat('PowerState-', powerState),\n    {{CHECK_GUEST_AGENT}} and guestAgent !~ 'Connected', strcat('GuestAgent-', iff(isempty(guestAgent), 'None', guestAgent)),\n    '')\n| where isnotempty(problem)\n| project vmName, problem, resourceGroup, powerState, provisioningState, guestAgent\n",
+            "queryStep1": "[replace(variables('queryTemplate'), '{{RESOURCE_GROUPS}}', variables('resourceGroupList'))]",
+            "queryStep2": "[replace(variables('queryStep1'), '{{POWER_STATES}}', variables('powerStateList'))]",
+            "queryStep3": "[replace(variables('queryStep2'), '{{EXCLUDED_VMS}}', variables('excludedList'))]",
+            "query": "[replace(variables('queryStep3'), '{{CHECK_GUEST_AGENT}}', if(parameters('checkGuestAgent'), 'true', 'false'))]"
+          },
+          "resources": {
+            "vmStateAlert": {
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "Azure Local - VM state",
+                "description": "An Azure Local VM is in an unexpected power state, failed provisioning, or (optionally) has no connected guest agent.",
+                "severity": 2,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT15M",
+                "windowSize": "PT15M",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('query')]",
+                      "timeAggregation": "Count",
+                      "operator": "GreaterThan",
+                      "threshold": 0,
+                      "dimensions": [
+                        {
+                          "name": "vmName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        },
+                        {
+                          "name": "problem",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "actionGroup",
+        "alertIdentity",
+        "alertIdentityClusterReader",
+        "alertIdentityWorkspaceReader",
+        "workspace"
+      ]
+    },
+    "vmHostStateAlerts": {
+      "condition": "[and(parameters('deployLogAlertRules'), or(parameters('deployVmHostStateSddcAlert'), parameters('deployVmHostStateScript')))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-vmhoststate-{1}', parameters('namePrefix'), uniqueString(deployment().name)), 64)]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "namePrefix": {
+            "value": "[parameters('namePrefix')]"
+          },
+          "location": {
+            "value": "[reference('workspace', '2023-09-01', 'full').location]"
+          },
+          "workspaceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "actionGroupId": {
+            "value": "[reference('actionGroup').outputs.id.value]"
+          },
+          "identityId": {
+            "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "nodeNames": {
+            "value": "[variables('allNodeNames')]"
+          },
+          "deploySddcAlert": {
+            "value": "[parameters('deployVmHostStateSddcAlert')]"
+          },
+          "includeTransitional": {
+            "value": "[parameters('vmHostStateIncludeTransitional')]"
+          },
+          "deployScriptAlerts": {
+            "value": "[parameters('deployVmHostStateScript')]"
+          },
+          "eventSource": {
+            "value": "[parameters('vmHostStateEventSource')]"
+          },
+          "scriptMaxSilenceMinutes": {
+            "value": "[parameters('vmHostStateScriptMaxSilenceMinutes')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "2271872606338003041"
+            },
+            "description": "Hyper-V VM state alerts on the Azure Local hosts, for all VMs (Azure Local VMs and unmanaged Hyper-V VMs)."
+          },
+          "parameters": {
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Prefix for resource names."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location of the alert rules (region of the workspace)."
+              }
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the Log Analytics workspace."
+              }
+            },
+            "actionGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the action group."
+              }
+            },
+            "identityId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "nodeNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Arc machine names (host names) of all nodes."
+              }
+            },
+            "deploySddcAlert": {
+              "type": "bool",
+              "metadata": {
+                "description": "Deploy the alert on SDDC Management event 3000 (VM state counts per node)."
+              }
+            },
+            "includeTransitional": {
+              "type": "bool",
+              "metadata": {
+                "description": "Count transitional states in the SDDC alert."
+              }
+            },
+            "deployScriptAlerts": {
+              "type": "bool",
+              "metadata": {
+                "description": "Deploy the alerts on the events of Watch-AzLocalVmState.ps1."
+              }
+            },
+            "eventSource": {
+              "type": "string",
+              "metadata": {
+                "description": "Event source of Watch-AzLocalVmState.ps1."
+              }
+            },
+            "scriptMaxSilenceMinutes": {
+              "type": "int",
+              "metadata": {
+                "description": "Minutes without a run of the script on a node before alerting."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags."
+              }
+            }
+          },
+          "variables": {
+            "$fxv#0": "// VM state counts per node from SDDC Management event 3000 (collected by the Insights DCR).\n// RenderedDescription is JSON with m_servers[].m_vm.m_totalVms<State>.\n// Only the latest snapshot per node is evaluated.\nlet includeTransitional = {{INCLUDE_TRANSITIONAL}};\nEvent\n| where EventLog == \"Microsoft-Windows-SDDC-Management/Operational\" and EventID == 3000\n| extend payload = parse_json(RenderedDescription)\n| mv-expand server = payload.m_servers\n| extend NodeName = tolower(tostring(split(tostring(server.m_name), \".\")[0])), vm = server.m_vm\n| summarize arg_max(TimeGenerated, vm) by NodeName\n| extend Failed = coalesce(toint(vm.m_totalVmsFailed), 0),\n         Paused = coalesce(toint(vm.m_totalVmsPaused), 0),\n         Suspended = coalesce(toint(vm.m_totalVmsSuspended), 0),\n         Unknown = coalesce(toint(vm.m_totalVmsUnknown), 0),\n         Transitional = coalesce(toint(vm.m_totalVmsStarting), 0) + coalesce(toint(vm.m_totalVmsStopping), 0)\n                      + coalesce(toint(vm.m_totalVmsSaving), 0) + coalesce(toint(vm.m_totalVmsPausing), 0)\n                      + coalesce(toint(vm.m_totalVmsResuming), 0) + coalesce(toint(vm.m_totalVmsSnapshotting), 0)\n| extend ProblemVmCount = Failed + Paused + Suspended + Unknown + iff(includeTransitional, Transitional, 0)\n| project NodeName, ProblemVmCount, Failed, Paused, Suspended, Unknown, Transitional, SnapshotTime = TimeGenerated\n",
+            "$fxv#1": "// Per-VM problems reported by Watch-AzLocalVmState.ps1 (event 4101, JSON message).\n// Latest report per VM; a VM that recovers stops being reported and the alert resolves.\nEvent\n| where EventLog == \"Application\" and Source == \"{{EVENT_SOURCE}}\" and EventID == 4101\n| extend payload = parse_json(RenderedDescription)\n| extend VmName = tostring(payload.vmName),\n         VmState = tostring(payload.state),\n         ClusterState = tostring(payload.clusterState),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| summarize arg_max(TimeGenerated, VmState, ClusterState, NodeName) by VmName\n| extend Problem = iff(isempty(ClusterState), VmState, strcat(VmState, \"-Cluster\", ClusterState))\n| project VmName, Problem, NodeName\n",
+            "$fxv#2": "// Minutes since Watch-AzLocalVmState.ps1 last reported (event 4100) per node.\n// Nodes that never reported get 9999, so a missing task is detected too.\nlet expectedNodes = dynamic([{{NODE_NAMES}}]);\nlet lastRun = Event\n    | where EventLog == \"Application\" and Source == \"{{EVENT_SOURCE}}\" and EventID == 4100\n    | extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n    | where NodeName in (expectedNodes)\n    | summarize LastRun = max(TimeGenerated) by NodeName;\nprint NodeName = expectedNodes\n| mv-expand NodeName to typeof(string)\n| join kind=leftouter lastRun on NodeName\n| extend MinutesSinceLastRun = iff(isnull(LastRun), long(9999), datetime_diff('minute', now(), LastRun))\n| project NodeName, MinutesSinceLastRun\n",
+            "nodeList": "[join(map(parameters('nodeNames'), lambda('n', format('''{0}''', toLower(lambdaVariables('n'))))), ', ')]",
+            "sddcQuery": "[replace(variables('$fxv#0'), '{{INCLUDE_TRANSITIONAL}}', if(parameters('includeTransitional'), 'true', 'false'))]",
+            "scriptQuery": "[replace(variables('$fxv#1'), '{{EVENT_SOURCE}}', parameters('eventSource'))]",
+            "scriptRunQueryStep1": "[replace(variables('$fxv#2'), '{{EVENT_SOURCE}}', parameters('eventSource'))]",
+            "scriptRunQuery": "[replace(variables('scriptRunQueryStep1'), '{{NODE_NAMES}}', variables('nodeList'))]"
+          },
+          "resources": {
+            "sddcAlert": {
+              "condition": "[parameters('deploySddcAlert')]",
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-vm-host-state-counts', parameters('namePrefix'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "Azure Local - VMs in abnormal state (per node)",
+                "description": "One or more VMs on an Azure Local node are Failed, Paused, Suspended/Saved or Unknown according to the latest SDDC Management snapshot (event 3000).",
+                "severity": 2,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT15M",
+                "windowSize": "PT2H",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('sddcQuery')]",
+                      "timeAggregation": "Maximum",
+                      "metricMeasureColumn": "ProblemVmCount",
+                      "operator": "GreaterThan",
+                      "threshold": 0,
+                      "dimensions": [
+                        {
+                          "name": "NodeName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            },
+            "scriptVmAlert": {
+              "condition": "[parameters('deployScriptAlerts')]",
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-vm-host-state', parameters('namePrefix'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "Azure Local - VM not Running or Off",
+                "description": "A VM on Azure Local is in a state other than Running or Off (for example Paused, PausedCritical, Saved, Starting/Stopping for too long) or its cluster role is Failed, PartialOnline or Pending.",
+                "severity": 2,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT5M",
+                "windowSize": "PT15M",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('scriptQuery')]",
+                      "timeAggregation": "Count",
+                      "operator": "GreaterThan",
+                      "threshold": 0,
+                      "dimensions": [
+                        {
+                          "name": "VmName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        },
+                        {
+                          "name": "Problem",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            },
+            "scriptRunAlert": {
+              "condition": "[parameters('deployScriptAlerts')]",
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-vm-state-monitor-not-running', parameters('namePrefix'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "displayName": "Azure Local - VM state monitor not running",
+                "description": "[format('Watch-AzLocalVmState.ps1 has not reported for more than {0} minutes on a node (task not installed, disabled, failing, or node down).', parameters('scriptMaxSilenceMinutes'))]",
+                "severity": 3,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('workspaceId')]"
+                ],
+                "evaluationFrequency": "PT15M",
+                "windowSize": "PT1H",
+                "autoMitigate": true,
+                "skipQueryValidation": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('scriptRunQuery')]",
+                      "timeAggregation": "Maximum",
+                      "metricMeasureColumn": "MinutesSinceLastRun",
+                      "operator": "GreaterThan",
+                      "threshold": "[parameters('scriptMaxSilenceMinutes')]",
+                      "dimensions": [
+                        {
+                          "name": "NodeName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[parameters('actionGroupId')]"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "actionGroup",
+        "alertIdentity",
+        "alertIdentityWorkspaceReader",
+        "workspace"
+      ]
+    },
+    "clusterExtensions": {
+      "copy": {
+        "name": "clusterExtensions",
+        "count": "[length(parameters('clusters'))]"
+      },
+      "condition": "[variables('deployClusterExtensions')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[take(format('{0}-ext-{1}-{2}', parameters('namePrefix'), parameters('clusters')[copyIndex()].name, uniqueString(deployment().name)), 64)]",
+      "subscriptionId": "[parameters('clusterSubscriptionId')]",
+      "resourceGroup": "[parameters('clusterResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "clusterName": {
+            "value": "[parameters('clusters')[copyIndex()].name]"
+          },
+          "deployAma": {
+            "value": "[and(parameters('deployAmaExtension'), or(empty(parameters('amaExtensionClusters')), contains(parameters('amaExtensionClusters'), parameters('clusters')[copyIndex()].name)))]"
+          },
+          "deployHealthAlerts": {
+            "value": "[and(parameters('deployHealthAlertsExtension'), or(empty(parameters('healthAlertsExtensionClusters')), contains(parameters('healthAlertsExtensionClusters'), parameters('clusters')[copyIndex()].name)))]"
+          },
+          "healthAlertsPublisher": {
+            "value": "[parameters('healthAlertsExtensionPublisher')]"
+          },
+          "healthAlertsType": {
+            "value": "[parameters('healthAlertsExtensionType')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "12939150224445666824"
+            },
+            "description": "Optional Arc extensions on an Azure Local cluster: Azure Monitor Agent and health alerts (AzureEdgeAlerts). Deploy to the resource group of the cluster."
+          },
+          "parameters": {
+            "clusterName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Azure Local cluster."
+              }
+            },
+            "deployAma": {
+              "type": "bool",
+              "metadata": {
+                "description": "Install the Azure Monitor Agent extension (not needed when Insights is already enabled)."
+              }
+            },
+            "deployHealthAlerts": {
+              "type": "bool",
+              "metadata": {
+                "description": "Install the health alerts extension."
+              }
+            },
+            "healthAlertsPublisher": {
+              "type": "string",
+              "metadata": {
+                "description": "Publisher of the AzureEdgeAlerts extension."
+              }
+            },
+            "healthAlertsType": {
+              "type": "string",
+              "metadata": {
+                "description": "Type of the AzureEdgeAlerts extension."
+              }
+            }
+          },
+          "variables": {
+            "deployHealthAlertsExtension": "[and(and(parameters('deployHealthAlerts'), not(empty(parameters('healthAlertsPublisher')))), not(empty(parameters('healthAlertsType'))))]"
+          },
+          "resources": [
+            {
+              "condition": "[parameters('deployAma')]",
+              "type": "Microsoft.AzureStackHCI/clusters/arcSettings/extensions",
+              "apiVersion": "2024-04-01",
+              "name": "[format('{0}/{1}/{2}', parameters('clusterName'), 'default', 'AzureMonitorWindowsAgent')]",
+              "properties": {
+                "extensionParameters": {
+                  "publisher": "Microsoft.Azure.Monitor",
+                  "type": "AzureMonitorWindowsAgent",
+                  "autoUpgradeMinorVersion": false,
+                  "enableAutomaticUpgrade": true
+                }
+              }
+            },
+            {
+              "condition": "[variables('deployHealthAlertsExtension')]",
+              "type": "Microsoft.AzureStackHCI/clusters/arcSettings/extensions",
+              "apiVersion": "2024-04-01",
+              "name": "[format('{0}/{1}/{2}', parameters('clusterName'), 'default', 'AzureEdgeAlerts')]",
+              "properties": {
+                "extensionParameters": {
+                  "publisher": "[parameters('healthAlertsPublisher')]",
+                  "type": "[parameters('healthAlertsType')]",
+                  "enableAutomaticUpgrade": true
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "outputs": {
+    "actionGroupId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the action group."
+      },
+      "value": "[reference('actionGroup').outputs.id.value]"
+    },
+    "eventXPathQueries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "metadata": {
+        "description": "XPath queries used by the supplemental DCR."
+      },
+      "value": "[variables('eventXPathQueries')]"
+    },
+    "alertIdentityId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the managed identity the log search alert rules run as."
+      },
+      "value": "[reference('alertIdentity').outputs.id.value]"
+    },
+    "alertIdentityPrincipalId": {
+      "type": "string",
+      "metadata": {
+        "description": "Principal (object) ID of the managed identity the log search alert rules run as."
+      },
+      "value": "[reference('alertIdentity').outputs.principalId.value]"
+    }
+  }
+}

@@ -4,6 +4,13 @@
 // log such as System, its provider, so an event ID only matches in the log it was meant for.
 Event
 | where {{EVENT_FILTER}}
+// Ignore only the known transient CSV auto-pause code; keep other 5120 failures alertable.
+| where not (
+    EventLog == "System"
+    and Source == "Microsoft-Windows-FailoverClustering"
+    and EventID == 5120
+    and coalesce(tolower(RenderedDescription), "") contains "c0130021"
+)
 | extend NodeName = tolower(tostring(split(Computer, ".")[0])),
          EventIdText = strcat(replace_string(Source, "Microsoft-Windows-", ""), "/", tostring(EventID))
 | summarize EventCount = count() by NodeName, EventIdText

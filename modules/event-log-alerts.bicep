@@ -39,7 +39,7 @@ var rules = [
     deploy: !empty(criticalEventFilter)
     severity: 1
     displayName: 'Azure Local - critical node events'
-    description: 'Node out of the cluster, quorum loss, CSV I/O problems, unexpected restarts or bugchecks. Events: ${criticalEventSummary}.'
+    description: 'Node out of the cluster, quorum loss, CSV I/O problems, critical Hyper-V VM failures, Storage Spaces metadata or all-copy write failures, unexpected restarts or bugchecks. Events: ${criticalEventSummary}.'
     query: replace(baseQuery, '{{EVENT_FILTER}}', criticalEventFilter)
   }
   {

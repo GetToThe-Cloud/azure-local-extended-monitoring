@@ -68,10 +68,11 @@ param deployVmHostStateScript = true // requires scripts/Register-AzLocalVmState
 param vmHostStateEventSource = 'AzLocalVmStateMonitor'
 param vmHostStateScriptMaxSilenceMinutes = 20
 
-// Node events beyond failover clustering. The defaults in main.bicep cover Kernel-Power 41 and
-// bugcheck 1001 (Sev1), StorageVSP 9, SMBServer 1020, VMMS 18012/18014/18016 and
-// High-Availability 21502 (Sev2), and User32 1074 (collect only). Set nodeEvents here to replace
-// the whole list, for example to add an event or change a severity.
+// Node events beyond failover clustering. Defaults include Kernel-Power 41 and bugcheck 1001
+// (Sev1), Hyper-V Worker 18524/18528 and Storage Spaces Driver 302/312 (Sev1), plus Worker
+// 12636/18590, StorageVSP 9, SMBServer 1020, Storage Spaces Driver 304/311/316, VMMS 16050/16060
+// and 18012/18014/18016, and High-Availability 21502 (Sev2). User32 1074 is collect-only.
+// Set nodeEvents here to replace the whole list, for example to add an event or change a severity.
 
 // Microsoft Defender attack surface reduction (ASR)
 param deployDefenderAsrMonitoring = true

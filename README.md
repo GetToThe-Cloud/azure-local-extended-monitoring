@@ -4,13 +4,17 @@ A Bicep baseline that deploys the alerting around one or more Azure Local cluste
 
 - routing of the built-in health alerts;
 - metric alerts per cluster;
-- extra event collection with log search alerts: failover clustering, unexpected restarts, hardware errors, storage stalls, Defender attack surface reduction;
+- extra event collection with log search alerts: failover clustering, Hyper-V VM and disk failures, unexpected restarts, hardware errors, storage stalls, Defender attack surface reduction;
 - leftover checkpoints: an alert and a workbook for VMs that keep running on an `.avhdx`;
 - a node heartbeat alert;
 - a Resource Health alert on the Arc resource bridge;
 - alerts on the state of every VM on the cluster, both Azure Local VMs and plain Hyper-V VMs.
 
 The background and the design choices are explained in the blog post [Azure Local | Extended Monitoring](https://www.gettothe.cloud/azure-local-extended-monitoring/).
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FGetToThe-Cloud%2Fazure-local-extended-monitoring%2Fmain%2Fmain.json)
+
+See the [deployment guide](DEPLOYMENT.md) before deploying. The button loads the generated ARM template from `main.json`; Azure's Deploy to Azure button does not load a remote Bicep file directly. Use the PowerShell deployment script for prerequisite checks and first-time deployment handling.
 
 ## What gets deployed
 
@@ -23,7 +27,7 @@ The background and the design choices are explained in the blog post [Azure Loca
 | Extra event collection | `Microsoft.Insights/dataCollectionRules` + associations on all nodes | Failover clustering, Hyper-V, restart, storage, Defender ASR and WHEA hardware events to the workspace (see [Node events](#node-events)), and the `Hyper-V Virtual Storage Device` counter for the checkpoint alert | n/a |
 | Leftover checkpoint alert | `Microsoft.Insights/scheduledQueryRules` | A VM has had a disk on an `.avhdx` for 46 hours or longer, per VM (see [Leftover checkpoints](#leftover-checkpoints)) | 2 |
 | Checkpoint workbook | `Microsoft.Insights/workbooks` | Every VM on a checkpoint now, since when, and which ones are older than `checkpointMaxAgeDays` | n/a |
-| Node event alerts | `Microsoft.Insights/scheduledQueryRules` | Sev1: FailoverClustering 1135, 1177, 5120, 5142; Kernel-Power 41; bugcheck 1001. Sev2: FailoverClustering 1069, 1126, 1127, 1129, 1130, 1205, 1254; Hyper-V-Worker 18590; StorageVSP 9; SMBServer 1020; VMMS 18012, 18014, 18016; Hyper-V-High-Availability 21502 | 1 / 2 |
+| Node event alerts | `Microsoft.Insights/scheduledQueryRules` | Sev1: FailoverClustering 1135, 1177, 5120 (except c0130021), 5142; Hyper-V-Worker 18524, 18528; Storage Spaces Driver 302, 312; Kernel-Power 41; bugcheck 1001. Sev2: FailoverClustering 1069, 1126, 1127, 1129, 1130, 1205, 1254; Hyper-V-Worker 12636, 18590; StorageVSP 9; SMBServer 1020; Storage Spaces Driver 304, 311, 316; VMMS 16050, 16060, 18012, 18014, 18016; Hyper-V-High-Availability 21502 | 1 / 2 |
 | Defender ASR alerts | `Microsoft.Insights/scheduledQueryRules` | An ASR rule that must stay in Audit is set to Block (5007), and ASR blocks (1121) | 2 |
 | Hardware error alerts | `Microsoft.Insights/scheduledQueryRules` | Fatal WHEA errors (Sev1) and corrected WHEA errors piling up on a node (Sev2) | 1 / 2 |
 | Node heartbeat | `Microsoft.Insights/scheduledQueryRules` | A node no longer sends an AMA heartbeat, also when it disappears from the workspace completely | 1 |
@@ -263,15 +267,19 @@ The supplemental DCR collects these events from every node. Each alert condition
 
 | Log / provider | Event ID | Alert | Why |
 |---|---|---|---|
-| System / FailoverClustering | 1135, 1177, 5120, 5142 | Sev1 | Node removed from the cluster, quorum lost, CSV paused or inaccessible |
+| System / FailoverClustering | 1135, 1177, 5120, 5142 | Sev1 | Node removed from the cluster, quorum lost, CSV paused or inaccessible. A 5120 with status c0130021 is excluded from the alert |
 | System / FailoverClustering | 1069, 1205, 1254 | Sev2 | Cluster resource or role failed |
 | System / FailoverClustering | 1126, 1127, 1129, 1130 | Sev2 | Cluster network interface unreachable or failed, network partitioned or down. 1135 tells you that a node dropped out; these tell you over which network |
-| Hyper-V-Worker-Admin | 18590 | Sev2 | Guest OS crash |
+| Hyper-V-Worker-Admin | 18524, 18528 | Sev1 | VM paused or turned off after a critical error |
+| Hyper-V-Worker-Admin | 12636, 18590 | Sev2 | Virtual disk reported an error (inspect current status); guest OS crash |
 | System / Kernel-Power | 41 | Sev1 | Restart without a clean shutdown: crash, power loss, or power-off with the power button or the BMC |
 | System / WER-SystemErrorReporting | 1001 | Sev1 | Node restarted after a bugcheck |
 | System / WHEA-Logger | all, by level | Sev1 / Sev2 | Error and Critical (for example 18 processor, 46 memory): fatal hardware error. Warning (for example 17, 19, 47): corrected error, alert when `hardwareCorrectedErrorThreshold` is reached within 24 hours |
 | Hyper-V-StorageVSP-Admin | 9 | Sev2 | An I/O on a VHDX took about 10 seconds or longer. What a SQL VM feels just before it loses its connection |
 | SMBServer/Operational | 1020 | Sev2 | File system operation took longer than 15 seconds. With ReFS CSVs, I/O from other nodes is redirected over SMB to the volume owner, so it shows up on the owner node |
+| Microsoft-Windows-StorageSpaces-Driver/Operational | 302, 312 | Sev1 | Space metadata update failed; virtual disk failed writes to all copies |
+| Microsoft-Windows-StorageSpaces-Driver/Operational | 304, 311, 316 | Sev2 | Virtual disk degraded; data integrity scan required; or driver event 316 (inspect event text) |
+| Hyper-V-VMMS-Admin | 16050, 16060 | Sev2 | VM is nearing disk exhaustion or was paused because the disk is full |
 | Hyper-V-VMMS-Admin | 18012, 18014, 18016 | Sev2 | Checkpoint failed, cancelled or production checkpoint not possible (backup and replication jobs) |
 | Hyper-V-High-Availability-Admin, and System / Hyper-V-High-Availability | 21502 | Sev2 | Clustered VM operation failed, for example a live migration during a drain. Collected from both logs: depending on the Windows version it lands in one or the other |
 | Windows Defender/Operational | 5007 | Sev2 | An ASR rule from `defenderAsrAuditOnlyRuleIds` is set to Block |
@@ -279,10 +287,10 @@ The supplemental DCR collects these events from every node. Each alert condition
 | Windows Defender/Operational | 1122 | none | ASR audit. During an update you expect 1122 instead of 1121 for `InstallMsuFiles.ps1` |
 | System / User32 | 1074 | none | Who or what shut down or restarted the node, with the reason |
 
-All of it is in parameters: `criticalClusterEventIds`, `warningClusterEventIds`, `hyperVWorkerEventIds`, `nodeEvents` (log, provider, IDs and severity per entry; severity 0 collects without an alert) and the `defender*` and `hardware*` parameters.
+All of it is in parameters: `criticalClusterEventIds`, `warningClusterEventIds`, `criticalHyperVWorkerEventIds`, `hyperVWorkerEventIds`, `nodeEvents` (log, provider, IDs and severity per entry; severity 0 collects without an alert) and the `defender*` and `hardware*` parameters.
 
 What is deliberately not here:
-- **6008** (the previous shutdown was unexpected). It comes with every 41, and because the alerts split per event ID you would get two alerts for one failure.
+- **6008** (the previous shutdown was unexpected). It often accompanies 41; separate alert dimensions can produce duplicate notifications for one shutdown.
 - **Leftover checkpoints as events.** Hyper-V does not log the creation of a checkpoint. They are found through a performance counter instead, see [Leftover checkpoints](#leftover-checkpoints).
 - **All CSVs on one node.** With `CsvBalancer` at 0, the volumes stay where they landed after a restart or failure. No event reports that; check `Get-ClusterSharedVolume` after every update, repair or failure.
 - **A failed solution update.** There is no reliable node event for it. Event 5007 on the PSExec and WMI rule is the early warning for the most common cause seen in the field; the update state itself lives in Azure.
@@ -341,13 +349,14 @@ Limits:
     --query "extensionParameters.{publisher:publisher, type:type}"
   ```
   Put them in `healthAlertsExtensionPublisher` and `healthAlertsExtensionType`, and you can deploy the extension to the next clusters with Bicep.
-- **Event IDs.** The cluster events (1069, 1126, 1127, 1129, 1130, 1135, 1177, 1205, 1254, 5120, 5142) are standard Windows Server failover clustering events. Check 18590 (guest OS crash, Hyper-V-Worker-Admin) on your own nodes before you page on it. All IDs are parameters.
+- **Event IDs.** The cluster events (1069, 1126, 1127, 1129, 1130, 1135, 1177, 1205, 1254, 5120, 5142) are standard Windows Server failover clustering events. Hyper-V Worker events 18524, 18528, 12636 and 18590 are collected by ID, including events whose Windows level may be Information or Warning. Confirm the event text on your Azure Local build. All IDs are parameters.
 - **XPath limit.** One XPath query in a DCR supports up to 20 expressions. The failover clustering IDs share one query, so keep `criticalClusterEventIds` and `warningClusterEventIds` at 20 IDs together. Each `nodeEvents` entry is its own query, with at most 20 IDs.
 - **Noisy events.** StorageVSP 9 and SMBServer 1020 come in bursts when storage stalls, for example during Veeam merges; the alert is stateful, so a burst is one alert per node and event. When an ASR rule blocks often and harmlessly in your environment, add it to `defenderAsrBlockExcludedRuleIds`. Turn off `defenderCollectAsrAuditEvents` when many rules are in Audit and the 1122 volume is too high.
+- **CSV auto-pause events.** A 5120 with status `c0130021` is excluded from notifications as a known transient resynchronization event. Other 5120 status codes still alert.
 - **Defender event text.** The ASR queries read the rule ID from the event text (`ID:` in 1121, `New value:` in 5007). Run them against your own events once; the text can differ per Defender platform version or system language.
 - **Node names.** The heartbeat alert and the event alerts compare on the short host name (`Computer` up to the first dot, lowercase). Use the Arc machine names in `nodeNames`. On Azure Local they are the same as the host names.
 - **Application Control (WDAC).** New Azure Local deployments run Application Control in Enforced mode. Microsoft's base policy currently has script enforcement disabled, but a stricter policy of your own can put unsigned PowerShell in Constrained Language Mode. `Watch-AzLocalVmState.ps1` and `Register-AzLocalVmStateTask.ps1` therefore avoid .NET method calls, type casts and classes. To run the scripts in Full Language Mode, sign them with a certificate your App Control policy allows.
 - **SDDC event structure.** The query on event 3000 assumes the JSON structure Microsoft documents (`m_servers[].m_vm.m_totalVms<State>`). Check the query in your own workspace first. The Hyper-V state "Saved" probably shows up in these counts as Suspended.
 - **Upgrading from an earlier version.** Earlier versions only gave `azl-vm-state` a system-assigned identity. After this deployment, its role assignments are left behind as "Identity not found" on the workspace and the cluster resource group (the description starts with `Azure Local VM state alert:`). You can remove them under **Access control (IAM) > Role assignments**. In your own `main.bicepparam`, `deployVmStateRoleAssignments` is now called `deployAlertRoleAssignments`; the old name still works. The node event version keeps the rule names `<namePrefix>-cluster-events-critical` and `-warning`, so they are updated in place. Their `EventIdText` dimension now holds the provider and the ID (`FailoverClustering/1135` instead of `1135`): open alerts on the old value resolve, new ones fire with the new value. `queries/cluster-events.kql` is now `queries/node-events.kql`.
 - **Resource Graph in log search alerts.** A rule with `arg("")` requires a managed identity. One identity supports up to 50 of these rules. Cross-service queries return at most 1,000 rows.
-- **Testing.** The template has been deployed and tested in one lab environment. Test it against your own Azure Local release and hardware, and always start with the what-if.
+- **Testing.** The monitoring baseline was deployed and tested in one lab environment. The added event IDs and the CSV 5120 filter in this revision have not been validated on a live Azure Local cluster. Confirm the event channels and text on your release, then start with the what-if and validate notifications in a test environment.
