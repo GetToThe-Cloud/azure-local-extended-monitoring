@@ -92,6 +92,10 @@ type nodeEventType = {
 @maxLength(10)
 param namePrefix string = 'azl'
 
+@description('Prefix for workspace-scoped log alert names. Use a different value for each independent deployment that targets the same workspace. Defaults to namePrefix to preserve existing alert names.')
+@maxLength(64)
+param alertNamePrefix string = namePrefix
+
 @description('Resource ID of the Log Analytics workspace that Insights for Azure Local writes to.')
 param workspaceResourceId string
 
@@ -589,7 +593,7 @@ module alertIdentityClusterReader 'modules/role-assignment-rg.bicep' = if (deplo
 module healthAlertRouting 'modules/health-alert-routing.bicep' = if (deployHealthAlertRouting) {
   name: take('${namePrefix}-routing-${uniqueString(deployment().name)}', 64)
   params: {
-    namePrefix: namePrefix
+    alertNamePrefix: alertNamePrefix
     clusterIds: clusterIds
     clusterResourceGroupId: clusterResourceGroupId
     workspaceId: workspaceResourceId
@@ -633,11 +637,12 @@ module eventCollection 'modules/event-collection.bicep' = if (deployEventCollect
 module eventLogAlerts 'modules/event-log-alerts.bicep' = if (deployLogAlertRules && deployEventAlerts) {
   name: take('${namePrefix}-event-alerts-${uniqueString(deployment().name)}', 64)
   params: {
-    namePrefix: namePrefix
+    namePrefix: alertNamePrefix
     location: workspace.location
     workspaceId: workspaceResourceId
     actionGroupId: actionGroup.outputs.id
     identityId: alertIdentity.outputs.id
+    nodeNames: allNodeNames
     criticalEventFilter: criticalEventFilter
     warningEventFilter: warningEventFilter
     criticalEventSummary: criticalEventSummary
@@ -652,11 +657,12 @@ module eventLogAlerts 'modules/event-log-alerts.bicep' = if (deployLogAlertRules
 module defenderAsrAlerts 'modules/defender-asr-alerts.bicep' = if (deployLogAlertRules && deployEventAlerts && deployDefenderAsrMonitoring) {
   name: take('${namePrefix}-asr-alerts-${uniqueString(deployment().name)}', 64)
   params: {
-    namePrefix: namePrefix
+    namePrefix: alertNamePrefix
     location: workspace.location
     workspaceId: workspaceResourceId
     actionGroupId: actionGroup.outputs.id
     identityId: alertIdentity.outputs.id
+    nodeNames: allNodeNames
     auditOnlyRuleIds: defenderAsrAuditOnlyRuleIds
     blockExcludedRuleIds: defenderAsrBlockExcludedRuleIds
     tags: tags
@@ -669,11 +675,12 @@ module defenderAsrAlerts 'modules/defender-asr-alerts.bicep' = if (deployLogAler
 module hardwareErrorAlerts 'modules/hardware-error-alerts.bicep' = if (deployLogAlertRules && deployEventAlerts && deployHardwareErrorMonitoring) {
   name: take('${namePrefix}-hw-alerts-${uniqueString(deployment().name)}', 64)
   params: {
-    namePrefix: namePrefix
+    namePrefix: alertNamePrefix
     location: workspace.location
     workspaceId: workspaceResourceId
     actionGroupId: actionGroup.outputs.id
     identityId: alertIdentity.outputs.id
+    nodeNames: allNodeNames
     correctedErrorThreshold: hardwareCorrectedErrorThreshold
     tags: tags
   }
@@ -687,10 +694,12 @@ module checkpointAlerts 'modules/checkpoint-alerts.bicep' = if (deployCheckpoint
   name: take('${namePrefix}-checkpoints-${uniqueString(deployment().name)}', 64)
   params: {
     namePrefix: namePrefix
+    alertNamePrefix: alertNamePrefix
     location: workspace.location
     workspaceId: workspaceResourceId
     actionGroupId: actionGroup.outputs.id
     identityId: alertIdentity.outputs.id
+    nodeNames: allNodeNames
     minAgeHours: checkpointAlertAfterHours
     maxAgeDays: checkpointMaxAgeDays
     counterIntervalSeconds: checkpointCounterIntervalSeconds
@@ -707,7 +716,7 @@ module checkpointAlerts 'modules/checkpoint-alerts.bicep' = if (deployCheckpoint
 module heartbeatAlert 'modules/heartbeat-alert.bicep' = if (deployLogAlertRules && deployHeartbeatAlert) {
   name: take('${namePrefix}-heartbeat-${uniqueString(deployment().name)}', 64)
   params: {
-    name: '${namePrefix}-node-heartbeat-missing'
+    name: '${alertNamePrefix}-node-heartbeat-missing'
     location: workspace.location
     workspaceId: workspaceResourceId
     actionGroupId: actionGroup.outputs.id
@@ -737,7 +746,7 @@ module resourceHealthAlert 'modules/resource-health-alert.bicep' = if (deployRes
 module vmStateAlert 'modules/vm-state-alert.bicep' = if (deployLogAlertRules && deployVmStateAlert) {
   name: take('${namePrefix}-vmstate-${uniqueString(deployment().name)}', 64)
   params: {
-    name: '${namePrefix}-vm-state'
+    name: '${alertNamePrefix}-vm-state'
     location: workspace.location
     workspaceId: workspaceResourceId
     actionGroupId: actionGroup.outputs.id
@@ -759,7 +768,7 @@ module vmStateAlert 'modules/vm-state-alert.bicep' = if (deployLogAlertRules && 
 module vmHostStateAlerts 'modules/vm-host-state-alerts.bicep' = if (deployLogAlertRules && (deployVmHostStateSddcAlert || deployVmHostStateScript)) {
   name: take('${namePrefix}-vmhoststate-${uniqueString(deployment().name)}', 64)
   params: {
-    namePrefix: namePrefix
+    namePrefix: alertNamePrefix
     location: workspace.location
     workspaceId: workspaceResourceId
     actionGroupId: actionGroup.outputs.id

@@ -4,6 +4,7 @@
 // d1e49aac in Audit (0x2); in Block, the next solution update fails in Cluster-Aware Updating.
 // An empty list watches every ASR rule.
 let auditOnlyRules = dynamic([{{AUDIT_ONLY_RULE_IDS}}]);
+let targetNodes = dynamic([{{NODE_NAMES}}]);
 Event
 | where EventLog == "Microsoft-Windows-Windows Defender/Operational" and EventID == 5007
 | extend NewValue = extract(@"New value:\s*([^\r\n]+)", 1, RenderedDescription)
@@ -11,5 +12,6 @@ Event
 | extend RuleId = tolower(extract(@"ASR\\Rules\\([0-9A-Fa-f-]{36})", 1, NewValue)),
          SettingSource = extract(@"^([^\\]+)\\", 1, NewValue),
          NodeName = tolower(tostring(split(Computer, ".")[0]))
+| where NodeName in (targetNodes)
 | where array_length(auditOnlyRules) == 0 or RuleId in (auditOnlyRules)
 | summarize EventCount = count() by NodeName, RuleId, SettingSource

@@ -15,6 +15,9 @@ param actionGroupId string
 @description('Resource ID of the user-assigned managed identity the rule runs its query with.')
 param identityId string
 
+@description('Node names this deployment monitors.')
+param nodeNames string[]
+
 @description('Number of corrected hardware errors per node and event ID within 24 hours that raises the Sev2 alert.')
 @minValue(1)
 param correctedErrorThreshold int
@@ -22,13 +25,15 @@ param correctedErrorThreshold int
 @description('Tags.')
 param tags object = {}
 
+var nodeNameList = join(map(nodeNames, n => '"${toLower(n)}"'), ', ')
+
 var rules = [
   {
     key: 'hardware-errors-fatal'
     severity: 1
     displayName: 'Azure Local - fatal hardware error'
     description: 'WHEA-Logger reported a fatal hardware error on an Azure Local node, for example 18 (processor) or 46 (memory). Windows logs it at the next start, so the node already went down once. Open a hardware case before the next failure.'
-    query: loadTextContent('../queries/hardware-errors-fatal.kql')
+    query: replace(loadTextContent('../queries/hardware-errors-fatal.kql'), '{{NODE_NAMES}}', nodeNameList)
     evaluationFrequency: 'PT5M'
     windowSize: 'PT15M'
     operator: 'GreaterThan'
@@ -39,7 +44,7 @@ var rules = [
     severity: 2
     displayName: 'Azure Local - corrected hardware errors piling up'
     description: 'At least ${correctedErrorThreshold} corrected hardware errors of the same type on an Azure Local node within 24 hours (WHEA-Logger warnings, for example 17 PCI Express, 19 processor or 47 memory). Check the component in the event and the BMC log.'
-    query: loadTextContent('../queries/hardware-errors-corrected.kql')
+    query: replace(loadTextContent('../queries/hardware-errors-corrected.kql'), '{{NODE_NAMES}}', nodeNameList)
     evaluationFrequency: 'PT1H'
     windowSize: 'P1D'
     operator: 'GreaterThanOrEqual'

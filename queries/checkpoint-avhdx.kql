@@ -7,8 +7,11 @@
 // name (<vm>-OSdisk-..., <vm>-datadisk-..., <vm>dataDisk01..., <vm>-<guid>-...-OSDisk-...). When that
 // fails, the whole instance name is used, so a disk is never missed.
 let excludedVms = dynamic([{{EXCLUDED_VM_NAMES}}]);
+let targetNodes = dynamic([{{NODE_NAMES}}]);
 Perf
 | where ObjectName == "Hyper-V Virtual Storage Device" and InstanceName endswith ".avhdx"
+| extend SourceNodeName = tolower(tostring(split(Computer, ".")[0]))
+| where SourceNodeName in (targetNodes)
 | summarize FirstSeen = min(TimeGenerated), arg_max(TimeGenerated, Computer) by InstanceName
 | where TimeGenerated > ago({{RECENT_MINUTES}}m) and FirstSeen < ago({{MIN_AGE_HOURS}}h)
 | extend VMName = extract(@"(?i)ClusterStorage-[^-]+-[0-9a-f]+-(.+?)(?:-?(?:osdisk|datadisk)|-[0-9a-f]{8}-)", 1, InstanceName)

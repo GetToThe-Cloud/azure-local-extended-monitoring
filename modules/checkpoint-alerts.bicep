@@ -3,6 +3,9 @@ metadata description = 'Leftover checkpoints on Azure Local: a log search alert 
 @description('Prefix for resource names.')
 param namePrefix string
 
+@description('Prefix for the workspace-scoped alert rule name. Defaults to namePrefix for existing deployments.')
+param alertNamePrefix string = namePrefix
+
 @description('Location of the alert rule and the workbook (region of the workspace).')
 param location string
 
@@ -14,6 +17,9 @@ param actionGroupId string
 
 @description('Resource ID of the user-assigned managed identity the rule runs its query with.')
 param identityId string
+
+@description('Node names this deployment monitors.')
+param nodeNames string[]
 
 @description('Hours a VM disk must run on an .avhdx before the alert fires. A log search alert looks back at most 48 hours, so at most 46.')
 @minValue(1)
@@ -41,8 +47,9 @@ param tags object = {}
 
 var recentMinutes = max(30, (counterIntervalSeconds * 3) / 60)
 var excludedList = join(map(excludedVmNames, n => '"${toLower(n)}"'), ', ')
+var nodeNameList = join(map(nodeNames, n => '"${toLower(n)}"'), ', ')
 
-var alertQuery = replace(
+var alertQueryWithAge = replace(
   replace(
     replace(loadTextContent('../queries/checkpoint-avhdx.kql'), '{{MIN_AGE_HOURS}}', string(minAgeHours)),
     '{{RECENT_MINUTES}}',
@@ -51,15 +58,17 @@ var alertQuery = replace(
   '{{EXCLUDED_VM_NAMES}}',
   excludedList
 )
+var alertQuery = replace(alertQueryWithAge, '{{NODE_NAMES}}', nodeNameList)
 
-var overviewQuery = replace(
+var overviewQueryWithAge = replace(
   replace(loadTextContent('../queries/checkpoint-avhdx-overview.kql'), '{{MAX_AGE_DAYS}}', string(maxAgeDays)),
   '{{RECENT_MINUTES}}',
   string(recentMinutes)
 )
+var overviewQuery = replace(overviewQueryWithAge, '{{NODE_NAMES}}', nodeNameList)
 
 resource checkpointAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (deployAlertRule) {
-  name: '${namePrefix}-checkpoint-avhdx'
+  name: '${alertNamePrefix}-checkpoint-avhdx'
   location: location
   tags: tags
   kind: 'LogAlert'
@@ -160,12 +169,12 @@ var workbookContent = {
 }
 
 resource workbook 'Microsoft.Insights/workbooks@2022-04-01' = if (deployWorkbook) {
-  name: guid(resourceGroup().id, namePrefix, 'azure-local-leftover-checkpoints')
+  name: guid(resourceGroup().id, alertNamePrefix, 'azure-local-leftover-checkpoints')
   location: location
   tags: tags
   kind: 'shared'
   properties: {
-    displayName: 'Azure Local - leftover checkpoints'
+    displayName: alertNamePrefix == namePrefix ? 'Azure Local - leftover checkpoints' : 'Azure Local - leftover checkpoints (${alertNamePrefix})'
     category: 'workbook'
     sourceId: toLower(workspaceId)
     version: 'Notebook/1.0'

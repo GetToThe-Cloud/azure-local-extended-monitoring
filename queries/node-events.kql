@@ -2,7 +2,9 @@
 // Hyper-V, unexpected restarts, storage stalls and the other node events. The filter is built
 // from the event parameters at deployment time. Every condition names its log and, for a shared
 // log such as System, its provider, so an event ID only matches in the log it was meant for.
+let targetNodes = dynamic([{{NODE_NAMES}}]);
 Event
+| where tolower(tostring(split(Computer, ".")[0])) in (targetNodes)
 | where {{EVENT_FILTER}}
 // Ignore only the known transient CSV auto-pause code; keep other 5120 failures alertable.
 | where not (

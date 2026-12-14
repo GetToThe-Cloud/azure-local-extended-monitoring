@@ -15,6 +15,9 @@ param actionGroupId string
 @description('Resource ID of the user-assigned managed identity the rule runs its query with.')
 param identityId string
 
+@description('Node names this deployment monitors.')
+param nodeNames string[]
+
 @description('KQL condition on the Event table for the events that raise a Sev1 alert. Empty = no Sev1 rule.')
 param criticalEventFilter string
 
@@ -30,7 +33,8 @@ param warningEventSummary string
 @description('Tags.')
 param tags object = {}
 
-var baseQuery = loadTextContent('../queries/node-events.kql')
+var nodeNameList = join(map(nodeNames, n => '"${toLower(n)}"'), ', ')
+var queryWithNodes = replace(loadTextContent('../queries/node-events.kql'), '{{NODE_NAMES}}', nodeNameList)
 
 // The rule names stay "cluster-events-*" so an upgrade updates the existing rules in place.
 var rules = [
@@ -40,7 +44,7 @@ var rules = [
     severity: 1
     displayName: 'Azure Local - critical node events'
     description: 'Node out of the cluster, quorum loss, CSV I/O problems, critical Hyper-V VM failures, Storage Spaces metadata or all-copy write failures, unexpected restarts or bugchecks. Events: ${criticalEventSummary}.'
-    query: replace(baseQuery, '{{EVENT_FILTER}}', criticalEventFilter)
+    query: replace(queryWithNodes, '{{EVENT_FILTER}}', criticalEventFilter)
   }
   {
     key: 'cluster-events-warning'
@@ -48,7 +52,7 @@ var rules = [
     severity: 2
     displayName: 'Azure Local - cluster, VM and storage events'
     description: 'Cluster resource, role or network failures, guest OS crashes, storage stalls, checkpoint or live migration failures. Events: ${warningEventSummary}.'
-    query: replace(baseQuery, '{{EVENT_FILTER}}', warningEventFilter)
+    query: replace(queryWithNodes, '{{EVENT_FILTER}}', warningEventFilter)
   }
 ]
 

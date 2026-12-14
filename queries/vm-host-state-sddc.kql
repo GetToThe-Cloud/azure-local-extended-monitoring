@@ -2,11 +2,13 @@
 // RenderedDescription is JSON with m_servers[].m_vm.m_totalVms<State>.
 // Only the latest snapshot per node is evaluated.
 let includeTransitional = {{INCLUDE_TRANSITIONAL}};
+let targetNodes = dynamic([{{NODE_NAMES}}]);
 Event
 | where EventLog == "Microsoft-Windows-SDDC-Management/Operational" and EventID == 3000
 | extend payload = parse_json(RenderedDescription)
 | mv-expand server = payload.m_servers
 | extend NodeName = tolower(tostring(split(tostring(server.m_name), ".")[0])), vm = server.m_vm
+| where NodeName in (targetNodes)
 | summarize arg_max(TimeGenerated, vm) by NodeName
 | extend Failed = coalesce(toint(vm.m_totalVmsFailed), 0),
          Paused = coalesce(toint(vm.m_totalVmsPaused), 0),

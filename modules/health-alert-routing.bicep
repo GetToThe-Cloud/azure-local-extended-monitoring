@@ -1,7 +1,7 @@
 metadata description = 'Alert processing rules: route Azure Local health alerts and cluster metric alerts to an action group, and optionally suppress notifications during a weekly maintenance window.'
 
-@description('Prefix for resource names.')
-param namePrefix string
+@description('Prefix for names of alert processing rules and workspace-scoped log alert rules.')
+param alertNamePrefix string
 
 @description('Resource IDs of the Azure Local clusters.')
 param clusterIds string[]
@@ -45,7 +45,7 @@ var maintenanceSchedule = {
 // The cluster metric alert rules in this template deliberately have no action group,
 // so they are routed by this same rule and nobody gets duplicate notifications.
 resource clusterRouting 'Microsoft.AlertsManagement/actionRules@2021-08-08' = {
-  name: '${namePrefix}-apr-cluster-routing'
+  name: '${alertNamePrefix}-apr-cluster-routing'
   location: 'global'
   tags: tags
   properties: {
@@ -74,7 +74,7 @@ resource clusterRouting 'Microsoft.AlertsManagement/actionRules@2021-08-08' = {
 // groups configured on the alert rules themselves. Alerts are still created, only the
 // notifications are suppressed.
 resource maintenanceClusterScope 'Microsoft.AlertsManagement/actionRules@2021-08-08' = if (hasMaintenanceWindow) {
-  name: '${namePrefix}-apr-maintenance-cluster'
+  name: '${alertNamePrefix}-apr-maintenance-cluster'
   location: 'global'
   tags: tags
   properties: {
@@ -94,7 +94,7 @@ resource maintenanceClusterScope 'Microsoft.AlertsManagement/actionRules@2021-08
 
 // The workspace is usually shared, so only suppress the log search alerts of this template.
 resource maintenanceWorkspaceScope 'Microsoft.AlertsManagement/actionRules@2021-08-08' = if (hasMaintenanceWindow) {
-  name: '${namePrefix}-apr-maintenance-workspace'
+  name: '${alertNamePrefix}-apr-maintenance-workspace'
   location: 'global'
   tags: tags
   properties: {
@@ -108,7 +108,7 @@ resource maintenanceWorkspaceScope 'Microsoft.AlertsManagement/actionRules@2021-
         field: 'AlertRuleName'
         operator: 'Contains'
         values: [
-          '${namePrefix}-'
+          '${alertNamePrefix}-'
         ]
       }
     ]

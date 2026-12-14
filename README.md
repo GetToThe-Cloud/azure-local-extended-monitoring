@@ -218,7 +218,7 @@ Notes:
    | summarize Disks = dcount(InstanceName), OnCheckpoint = dcountif(InstanceName, InstanceName endswith ".avhdx") by Computer
    ```
    Then open the workbook **Azure Local - leftover checkpoints** and compare it with `Get-VMSnapshot` on the nodes.
-7. **Check the SDDC VM counts.** Run the query from `queries/vm-host-state-sddc.kql` in the workspace, with `{{INCLUDE_TRANSITIONAL}}` replaced by `false`, and compare the result with `Get-VM` on the nodes.
+7. **Check the SDDC VM counts.** Run the query from `queries/vm-host-state-sddc.kql` in the workspace, with `{{INCLUDE_TRANSITIONAL}}` replaced by `false` and `{{NODE_NAMES}}` by the quoted node names, then compare the result with `Get-VM` on the nodes.
 8. **Test the routing.** Temporarily lower a metric alert threshold, or trigger a health fault in a test environment (for example a volume above the warning threshold). For the VM state: pause a test VM and wait 10 to 15 minutes. After a new deployment of the log search alert rules, give the first alert up to half an hour.
 
 ## When an alert does not fire
@@ -287,7 +287,7 @@ The supplemental DCR collects these events from every node. Each alert condition
 | Windows Defender/Operational | 1122 | none | ASR audit. During an update you expect 1122 instead of 1121 for `InstallMsuFiles.ps1` |
 | System / User32 | 1074 | none | Who or what shut down or restarted the node, with the reason |
 
-All of it is in parameters: `criticalClusterEventIds`, `warningClusterEventIds`, `criticalHyperVWorkerEventIds`, `hyperVWorkerEventIds`, `nodeEvents` (log, provider, IDs and severity per entry; severity 0 collects without an alert) and the `defender*` and `hardware*` parameters.
+All of it is in parameters: `criticalClusterEventIds`, `warningClusterEventIds`, `criticalHyperVWorkerEventIds`, `hyperVWorkerEventIds`, `nodeEvents` (log, provider, IDs and severity per entry; severity 0 collects without an alert), `alertNamePrefix` and the `defender*` and `hardware*` parameters.
 
 What is deliberately not here:
 - **6008** (the previous shutdown was unexpected). It often accompanies 41; separate alert dimensions can produce duplicate notifications for one shutdown.
@@ -315,7 +315,7 @@ The supplemental DCR collects `Latency` for every instance, every `checkpointCou
 
 | What | Detail |
 |---|---|
-| Alert | `<namePrefix>-checkpoint-avhdx`, Sev2, every hour, split by VM and node. Resolves by itself when the checkpoint is gone |
+| Alert | `<alertNamePrefix>-checkpoint-avhdx`, Sev2, every hour, split by VM and node. Resolves by itself when the checkpoint is gone |
 | VM name | Read from the file name of the disk: `<vm>-OSdisk-...`, `<vm>-datadisk-...`, `<vm>dataDisk01...`, `<vm>-<guid>-...-OSDisk-...`. When the pattern does not match, the alert uses the full instance name, so a disk is never missed |
 | Replicas | Replica VMs are off and have no counter instance. Their restore points (also checkpoints) are left alone |
 | Exclusions | `checkpointExcludedVmNames`, for a VM that keeps a checkpoint on purpose |
@@ -335,7 +335,7 @@ Limits:
 - **A separate DCR instead of changing the Insights DCR.** AMA supports more than one DCR per machine. The `AzureStackHCI-` DCR stays as Insights manages it. It also prevents an Insights update from overwriting your changes, or Insights from showing "Needs update".
 - **N-1 memory.** With `memoryPercentNMinusOne = 0`, the template calculates the threshold as (N-1)/N × 100. That is 50% for 2 nodes, 66% for 3 and 75% for 4. Above that value the cluster can no longer absorb a node failure or a drain for patching without overcommitting. It is a warning with a one-hour window, next to the hard 90% alert.
 - **Latency in seconds.** The Azure Local metrics report latency in seconds. The template converts the milliseconds from the parameters. Microsoft's recommended alert uses 500 ms; this template uses 50 ms for CSVs by default.
-- **Maintenance window.** `RemoveAllActionGroups` takes precedence over all action groups, including the ones on the alert rule itself. Alerts are still created, so you can review them afterwards. On the shared workspace it only suppresses alerts whose rule name contains `<namePrefix>-`.
+- **Maintenance window.** `RemoveAllActionGroups` takes precedence over all action groups, including the ones on the alert rule itself. Alerts are still created, so you can review them afterwards. On the shared workspace it only suppresses alerts whose rule name contains `<alertNamePrefix>-`.
 
 ## Things to know
 
@@ -355,8 +355,9 @@ Limits:
 - **CSV auto-pause events.** A 5120 with status `c0130021` is excluded from notifications as a known transient resynchronization event. Other 5120 status codes still alert.
 - **Defender event text.** The ASR queries read the rule ID from the event text (`ID:` in 1121, `New value:` in 5007). Run them against your own events once; the text can differ per Defender platform version or system language.
 - **Node names.** The heartbeat alert and the event alerts compare on the short host name (`Computer` up to the first dot, lowercase). Use the Arc machine names in `nodeNames`. On Azure Local they are the same as the host names.
+- **Multiple deployments to one workspace.** `alertNamePrefix` defaults to `namePrefix`, preserving existing rule names. Give every independent deployment that targets the same Log Analytics workspace a different `alertNamePrefix` (for example `azl-cl01` and `azl-cl02`). The log alert queries are filtered to that deployment's `nodeNames`, so each alert set monitors only its own nodes. If you already deployed another cluster, redeploy it once with its existing prefix to update its queries in place. Put clusters that share a cluster resource group in one deployment because the VM Resource Graph and bridge health alerts are scoped to that resource group.
 - **Application Control (WDAC).** New Azure Local deployments run Application Control in Enforced mode. Microsoft's base policy currently has script enforcement disabled, but a stricter policy of your own can put unsigned PowerShell in Constrained Language Mode. `Watch-AzLocalVmState.ps1` and `Register-AzLocalVmStateTask.ps1` therefore avoid .NET method calls, type casts and classes. To run the scripts in Full Language Mode, sign them with a certificate your App Control policy allows.
 - **SDDC event structure.** The query on event 3000 assumes the JSON structure Microsoft documents (`m_servers[].m_vm.m_totalVms<State>`). Check the query in your own workspace first. The Hyper-V state "Saved" probably shows up in these counts as Suspended.
-- **Upgrading from an earlier version.** Earlier versions only gave `azl-vm-state` a system-assigned identity. After this deployment, its role assignments are left behind as "Identity not found" on the workspace and the cluster resource group (the description starts with `Azure Local VM state alert:`). You can remove them under **Access control (IAM) > Role assignments**. In your own `main.bicepparam`, `deployVmStateRoleAssignments` is now called `deployAlertRoleAssignments`; the old name still works. The node event version keeps the rule names `<namePrefix>-cluster-events-critical` and `-warning`, so they are updated in place. Their `EventIdText` dimension now holds the provider and the ID (`FailoverClustering/1135` instead of `1135`): open alerts on the old value resolve, new ones fire with the new value. `queries/cluster-events.kql` is now `queries/node-events.kql`.
+- **Upgrading from an earlier version.** Earlier versions only gave `azl-vm-state` a system-assigned identity. After this deployment, its role assignments are left behind as "Identity not found" on the workspace and the cluster resource group (the description starts with `Azure Local VM state alert:`). You can remove them under **Access control (IAM) > Role assignments**. In your own `main.bicepparam`, `deployVmStateRoleAssignments` is now called `deployAlertRoleAssignments`; the old name still works. The node event version keeps the rule names `<alertNamePrefix>-cluster-events-critical` and `-warning`, so they are updated in place when `alertNamePrefix` stays at its default. Their `EventIdText` dimension now holds the provider and the ID (`FailoverClustering/1135` instead of `1135`): open alerts on the old value resolve, new ones fire with the new value. `queries/cluster-events.kql` is now `queries/node-events.kql`.
 - **Resource Graph in log search alerts.** A rule with `arg("")` requires a managed identity. One identity supports up to 50 of these rules. Cross-service queries return at most 1,000 rows.
 - **Testing.** The monitoring baseline was deployed and tested in one lab environment. The added event IDs and the CSV 5120 filter in this revision have not been validated on a live Azure Local cluster. Confirm the event channels and text on your release, then start with the what-if and validate notifications in a test environment.

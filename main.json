@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.48.1.52935",
-      "templateHash": "7921882182857891704"
+      "templateHash": "1988947826570414715"
     },
     "name": "Azure Local monitoring baseline",
     "description": "Action group, health-alert routing, metric/log/resource-health alerts, extra event collection and VM state alerting for Azure Local clusters.",
@@ -201,6 +201,14 @@
       "maxLength": 10,
       "metadata": {
         "description": "Prefix for all resource names created by this template."
+      }
+    },
+    "alertNamePrefix": {
+      "type": "string",
+      "defaultValue": "[parameters('namePrefix')]",
+      "maxLength": 64,
+      "metadata": {
+        "description": "Prefix for workspace-scoped log alert names. Use a different value for each independent deployment that targets the same workspace. Defaults to namePrefix to preserve existing alert names."
       }
     },
     "workspaceResourceId": {
@@ -1191,8 +1199,8 @@
         },
         "mode": "Incremental",
         "parameters": {
-          "namePrefix": {
-            "value": "[parameters('namePrefix')]"
+          "alertNamePrefix": {
+            "value": "[parameters('alertNamePrefix')]"
           },
           "clusterIds": {
             "value": "[variables('clusterIds')]"
@@ -1224,15 +1232,15 @@
             "_generator": {
               "name": "bicep",
               "version": "0.48.1.52935",
-              "templateHash": "2527395203203458156"
+              "templateHash": "11661748700289436555"
             },
             "description": "Alert processing rules: route Azure Local health alerts and cluster metric alerts to an action group, and optionally suppress notifications during a weekly maintenance window."
           },
           "parameters": {
-            "namePrefix": {
+            "alertNamePrefix": {
               "type": "string",
               "metadata": {
-                "description": "Prefix for resource names."
+                "description": "Prefix for names of alert processing rules and workspace-scoped log alert rules."
               }
             },
             "clusterIds": {
@@ -1304,7 +1312,7 @@
             "clusterRouting": {
               "type": "Microsoft.AlertsManagement/actionRules",
               "apiVersion": "2021-08-08",
-              "name": "[format('{0}-apr-cluster-routing', parameters('namePrefix'))]",
+              "name": "[format('{0}-apr-cluster-routing', parameters('alertNamePrefix'))]",
               "location": "global",
               "tags": "[parameters('tags')]",
               "properties": {
@@ -1332,7 +1340,7 @@
               "condition": "[variables('hasMaintenanceWindow')]",
               "type": "Microsoft.AlertsManagement/actionRules",
               "apiVersion": "2021-08-08",
-              "name": "[format('{0}-apr-maintenance-cluster', parameters('namePrefix'))]",
+              "name": "[format('{0}-apr-maintenance-cluster', parameters('alertNamePrefix'))]",
               "location": "global",
               "tags": "[parameters('tags')]",
               "properties": {
@@ -1353,7 +1361,7 @@
               "condition": "[variables('hasMaintenanceWindow')]",
               "type": "Microsoft.AlertsManagement/actionRules",
               "apiVersion": "2021-08-08",
-              "name": "[format('{0}-apr-maintenance-workspace', parameters('namePrefix'))]",
+              "name": "[format('{0}-apr-maintenance-workspace', parameters('alertNamePrefix'))]",
               "location": "global",
               "tags": "[parameters('tags')]",
               "properties": {
@@ -1367,7 +1375,7 @@
                     "field": "AlertRuleName",
                     "operator": "Contains",
                     "values": [
-                      "[format('{0}-', parameters('namePrefix'))]"
+                      "[format('{0}-', parameters('alertNamePrefix'))]"
                     ]
                   }
                 ],
@@ -1950,7 +1958,7 @@
         "mode": "Incremental",
         "parameters": {
           "namePrefix": {
-            "value": "[parameters('namePrefix')]"
+            "value": "[parameters('alertNamePrefix')]"
           },
           "location": {
             "value": "[reference('workspace', '2023-09-01', 'full').location]"
@@ -1963,6 +1971,9 @@
           },
           "identityId": {
             "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "nodeNames": {
+            "value": "[variables('allNodeNames')]"
           },
           "criticalEventFilter": {
             "value": "[variables('criticalEventFilter')]"
@@ -1982,12 +1993,13 @@
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
           "contentVersion": "1.0.0.0",
           "metadata": {
             "_generator": {
               "name": "bicep",
               "version": "0.48.1.52935",
-              "templateHash": "3873007863534353928"
+              "templateHash": "3826902485481196072"
             },
             "description": "Log search alerts on the node events collected by the supplemental DCR: failover clustering, Hyper-V, unexpected restarts, storage and other node events."
           },
@@ -2020,6 +2032,15 @@
               "type": "string",
               "metadata": {
                 "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "nodeNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Node names this deployment monitors."
               }
             },
             "criticalEventFilter": {
@@ -2055,7 +2076,9 @@
             }
           },
           "variables": {
-            "baseQuery": "// Events from the Azure Local nodes, collected by the supplemental DCR: failover clustering,\n// Hyper-V, unexpected restarts, storage stalls and the other node events. The filter is built\n// from the event parameters at deployment time. Every condition names its log and, for a shared\n// log such as System, its provider, so an event ID only matches in the log it was meant for.\nEvent\n| where {{EVENT_FILTER}}\n// Ignore only the known transient CSV auto-pause code; keep other 5120 failures alertable.\n| where not (\n    EventLog == \"System\"\n    and Source == \"Microsoft-Windows-FailoverClustering\"\n    and EventID == 5120\n    and coalesce(tolower(RenderedDescription), \"\") contains \"c0130021\"\n)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(replace_string(Source, \"Microsoft-Windows-\", \"\"), \"/\", tostring(EventID))\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "$fxv#0": "// Events from the Azure Local nodes, collected by the supplemental DCR: failover clustering,\n// Hyper-V, unexpected restarts, storage stalls and the other node events. The filter is built\n// from the event parameters at deployment time. Every condition names its log and, for a shared\n// log such as System, its provider, so an event ID only matches in the log it was meant for.\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nEvent\n| where tolower(tostring(split(Computer, \".\")[0])) in (targetNodes)\n| where {{EVENT_FILTER}}\n// Ignore only the known transient CSV auto-pause code; keep other 5120 failures alertable.\n| where not (\n    EventLog == \"System\"\n    and Source == \"Microsoft-Windows-FailoverClustering\"\n    and EventID == 5120\n    and coalesce(tolower(RenderedDescription), \"\") contains \"c0130021\"\n)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(replace_string(Source, \"Microsoft-Windows-\", \"\"), \"/\", tostring(EventID))\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "nodeNameList": "[join(map(parameters('nodeNames'), lambda('n', format('\"{0}\"', toLower(lambdaVariables('n'))))), ', ')]",
+            "queryWithNodes": "[replace(variables('$fxv#0'), '{{NODE_NAMES}}', variables('nodeNameList'))]",
             "rules": [
               {
                 "key": "cluster-events-critical",
@@ -2063,7 +2086,7 @@
                 "severity": 1,
                 "displayName": "Azure Local - critical node events",
                 "description": "[format('Node out of the cluster, quorum loss, CSV I/O problems, critical Hyper-V VM failures, Storage Spaces metadata or all-copy write failures, unexpected restarts or bugchecks. Events: {0}.', parameters('criticalEventSummary'))]",
-                "query": "[replace(variables('baseQuery'), '{{EVENT_FILTER}}', parameters('criticalEventFilter'))]"
+                "query": "[replace(variables('queryWithNodes'), '{{EVENT_FILTER}}', parameters('criticalEventFilter'))]"
               },
               {
                 "key": "cluster-events-warning",
@@ -2071,12 +2094,12 @@
                 "severity": 2,
                 "displayName": "Azure Local - cluster, VM and storage events",
                 "description": "[format('Cluster resource, role or network failures, guest OS crashes, storage stalls, checkpoint or live migration failures. Events: {0}.', parameters('warningEventSummary'))]",
-                "query": "[replace(variables('baseQuery'), '{{EVENT_FILTER}}', parameters('warningEventFilter'))]"
+                "query": "[replace(variables('queryWithNodes'), '{{EVENT_FILTER}}', parameters('warningEventFilter'))]"
               }
             ]
           },
-          "resources": [
-            {
+          "resources": {
+            "eventAlerts": {
               "copy": {
                 "name": "eventAlerts",
                 "count": "[length(variables('rules'))]"
@@ -2144,7 +2167,7 @@
                 }
               }
             }
-          ]
+          }
         }
       },
       "dependsOn": [
@@ -2166,7 +2189,7 @@
         "mode": "Incremental",
         "parameters": {
           "namePrefix": {
-            "value": "[parameters('namePrefix')]"
+            "value": "[parameters('alertNamePrefix')]"
           },
           "location": {
             "value": "[reference('workspace', '2023-09-01', 'full').location]"
@@ -2179,6 +2202,9 @@
           },
           "identityId": {
             "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "nodeNames": {
+            "value": "[variables('allNodeNames')]"
           },
           "auditOnlyRuleIds": {
             "value": "[parameters('defenderAsrAuditOnlyRuleIds')]"
@@ -2198,7 +2224,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.48.1.52935",
-              "templateHash": "5053451619820349895"
+              "templateHash": "652031132794350953"
             },
             "description": "Log search alerts on Microsoft Defender attack surface reduction (ASR) events from the Azure Local nodes: blocks (1121) and rules that are set to Block (5007)."
           },
@@ -2233,6 +2259,15 @@
                 "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
               }
             },
+            "nodeNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Node names this deployment monitors."
+              }
+            },
             "auditOnlyRuleIds": {
               "type": "array",
               "items": {
@@ -2260,16 +2295,17 @@
             }
           },
           "variables": {
-            "$fxv#0": "// Microsoft Defender event 5007: a Defender setting changed. Fires when an attack surface reduction\n// rule from the audit-only list is set to Block (0x1), for example by an Intune or Defender for\n// Endpoint policy (shown as \"SCC\" in the event). The Azure Local security baseline keeps rule\n// d1e49aac in Audit (0x2); in Block, the next solution update fails in Cluster-Aware Updating.\n// An empty list watches every ASR rule.\nlet auditOnlyRules = dynamic([{{AUDIT_ONLY_RULE_IDS}}]);\nEvent\n| where EventLog == \"Microsoft-Windows-Windows Defender/Operational\" and EventID == 5007\n| extend NewValue = extract(@\"New value:\\s*([^\\r\\n]+)\", 1, RenderedDescription)\n| where NewValue contains @\"\\ASR\\Rules\\\" and NewValue matches regex @\"=\\s*0x1\\s*$\"\n| extend RuleId = tolower(extract(@\"ASR\\\\Rules\\\\([0-9A-Fa-f-]{36})\", 1, NewValue)),\n         SettingSource = extract(@\"^([^\\\\]+)\\\\\", 1, NewValue),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where array_length(auditOnlyRules) == 0 or RuleId in (auditOnlyRules)\n| summarize EventCount = count() by NodeName, RuleId, SettingSource\n",
-            "$fxv#1": "// Microsoft Defender event 1121: an attack surface reduction (ASR) rule blocked an action on a node.\n// On Azure Local, a block by rule d1e49aac (process creations from PSExec and WMI) stops the\n// Cluster-Aware Updating step of a solution update. Rules in the exclusion list are ignored.\nlet excludedRules = dynamic([{{EXCLUDED_RULE_IDS}}]);\nEvent\n| where EventLog == \"Microsoft-Windows-Windows Defender/Operational\" and EventID == 1121\n| extend RuleId = tolower(extract(@\"\\bID:\\s*([0-9A-Fa-f-]{36})\", 1, RenderedDescription)),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where RuleId !in (excludedRules)\n| summarize EventCount = count() by NodeName, RuleId\n",
+            "$fxv#0": "// Microsoft Defender event 5007: a Defender setting changed. Fires when an attack surface reduction\n// rule from the audit-only list is set to Block (0x1), for example by an Intune or Defender for\n// Endpoint policy (shown as \"SCC\" in the event). The Azure Local security baseline keeps rule\n// d1e49aac in Audit (0x2); in Block, the next solution update fails in Cluster-Aware Updating.\n// An empty list watches every ASR rule.\nlet auditOnlyRules = dynamic([{{AUDIT_ONLY_RULE_IDS}}]);\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nEvent\n| where EventLog == \"Microsoft-Windows-Windows Defender/Operational\" and EventID == 5007\n| extend NewValue = extract(@\"New value:\\s*([^\\r\\n]+)\", 1, RenderedDescription)\n| where NewValue contains @\"\\ASR\\Rules\\\" and NewValue matches regex @\"=\\s*0x1\\s*$\"\n| extend RuleId = tolower(extract(@\"ASR\\\\Rules\\\\([0-9A-Fa-f-]{36})\", 1, NewValue)),\n         SettingSource = extract(@\"^([^\\\\]+)\\\\\", 1, NewValue),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where NodeName in (targetNodes)\n| where array_length(auditOnlyRules) == 0 or RuleId in (auditOnlyRules)\n| summarize EventCount = count() by NodeName, RuleId, SettingSource\n",
+            "$fxv#1": "// Microsoft Defender event 1121: an attack surface reduction (ASR) rule blocked an action on a node.\n// On Azure Local, a block by rule d1e49aac (process creations from PSExec and WMI) stops the\n// Cluster-Aware Updating step of a solution update. Rules in the exclusion list are ignored.\nlet excludedRules = dynamic([{{EXCLUDED_RULE_IDS}}]);\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nEvent\n| where EventLog == \"Microsoft-Windows-Windows Defender/Operational\" and EventID == 1121\n| extend RuleId = tolower(extract(@\"\\bID:\\s*([0-9A-Fa-f-]{36})\", 1, RenderedDescription)),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where NodeName in (targetNodes)\n| where RuleId !in (excludedRules)\n| summarize EventCount = count() by NodeName, RuleId\n",
             "auditOnlyList": "[join(map(parameters('auditOnlyRuleIds'), lambda('id', format('\"{0}\"', toLower(lambdaVariables('id'))))), ', ')]",
             "excludedList": "[join(map(parameters('blockExcludedRuleIds'), lambda('id', format('\"{0}\"', toLower(lambdaVariables('id'))))), ', ')]",
+            "nodeNameList": "[join(map(parameters('nodeNames'), lambda('n', format('\"{0}\"', toLower(lambdaVariables('n'))))), ', ')]",
             "rules": [
               {
                 "key": "defender-asr-rule-set-to-block",
                 "displayName": "Azure Local - ASR rule set to Block",
                 "description": "A Defender policy set an attack surface reduction rule that must stay in Audit on Azure Local to Block (event 5007). With the PSExec and WMI rule (d1e49aac) in Block, the next solution update fails in Cluster-Aware Updating. Fix it in the policy that sets it (Intune or Defender for Endpoint), not on the node.",
-                "query": "[replace(variables('$fxv#0'), '{{AUDIT_ONLY_RULE_IDS}}', variables('auditOnlyList'))]",
+                "query": "[replace(replace(variables('$fxv#0'), '{{AUDIT_ONLY_RULE_IDS}}', variables('auditOnlyList')), '{{NODE_NAMES}}', variables('nodeNameList'))]",
                 "dimensions": [
                   "NodeName",
                   "RuleId",
@@ -2280,7 +2316,7 @@
                 "key": "defender-asr-block",
                 "displayName": "Azure Local - ASR rule blocked an action",
                 "description": "A Defender attack surface reduction rule blocked an action on an Azure Local node (event 1121). During an update, a block of WmiPrvSE.exe starting InstallMsuFiles.ps1 (rule d1e49aac) is the reason Cluster-Aware Updating fails. Note: a block during the maintenance window is not notified when an alert processing rule suppresses notifications then.",
-                "query": "[replace(variables('$fxv#1'), '{{EXCLUDED_RULE_IDS}}', variables('excludedList'))]",
+                "query": "[replace(replace(variables('$fxv#1'), '{{EXCLUDED_RULE_IDS}}', variables('excludedList')), '{{NODE_NAMES}}', variables('nodeNameList'))]",
                 "dimensions": [
                   "NodeName",
                   "RuleId"
@@ -2375,7 +2411,7 @@
         "mode": "Incremental",
         "parameters": {
           "namePrefix": {
-            "value": "[parameters('namePrefix')]"
+            "value": "[parameters('alertNamePrefix')]"
           },
           "location": {
             "value": "[reference('workspace', '2023-09-01', 'full').location]"
@@ -2389,6 +2425,9 @@
           "identityId": {
             "value": "[reference('alertIdentity').outputs.id.value]"
           },
+          "nodeNames": {
+            "value": "[variables('allNodeNames')]"
+          },
           "correctedErrorThreshold": {
             "value": "[parameters('hardwareCorrectedErrorThreshold')]"
           },
@@ -2398,12 +2437,13 @@
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
           "contentVersion": "1.0.0.0",
           "metadata": {
             "_generator": {
               "name": "bicep",
               "version": "0.48.1.52935",
-              "templateHash": "7643716618485610057"
+              "templateHash": "11164583241336096742"
             },
             "description": "Log search alerts on WHEA-Logger hardware errors from the Azure Local nodes: fatal errors (Sev1) and a pile-up of corrected errors (Sev2)."
           },
@@ -2438,6 +2478,15 @@
                 "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
               }
             },
+            "nodeNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Node names this deployment monitors."
+              }
+            },
             "correctedErrorThreshold": {
               "type": "int",
               "minValue": 1,
@@ -2454,15 +2503,16 @@
             }
           },
           "variables": {
-            "$fxv#0": "// WHEA-Logger errors on a node: a fatal hardware error, for example 18 (processor) or 46 (memory).\n// Windows writes it at the next start, after the node went down. Filtered on level instead of\n// event ID, so a fatal error with an ID that is not listed here is caught too.\nEvent\n| where EventLog == \"System\" and Source in (\"Microsoft-Windows-WHEA-Logger\") and EventLevelName in (\"Error\", \"Critical\")\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(\"WHEA-Logger/\", tostring(EventID))\n| summarize EventCount = count() by NodeName, EventIdText\n",
-            "$fxv#1": "// WHEA-Logger warnings on a node: corrected hardware errors, for example 17 (PCI Express),\n// 19 (processor) or 47 (memory). A single one is harmless. A series on the same node can announce\n// a failing DIMM, processor or PCIe device before it takes the node down.\nEvent\n| where EventLog == \"System\" and Source in (\"Microsoft-Windows-WHEA-Logger\") and EventLevelName == \"Warning\"\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(\"WHEA-Logger/\", tostring(EventID))\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "$fxv#0": "// WHEA-Logger errors on a node: a fatal hardware error, for example 18 (processor) or 46 (memory).\n// Windows writes it at the next start, after the node went down. Filtered on level instead of\n// event ID, so a fatal error with an ID that is not listed here is caught too.\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nEvent\n| where EventLog == \"System\" and Source in (\"Microsoft-Windows-WHEA-Logger\") and EventLevelName in (\"Error\", \"Critical\")\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(\"WHEA-Logger/\", tostring(EventID))\n| where NodeName in (targetNodes)\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "$fxv#1": "// WHEA-Logger warnings on a node: corrected hardware errors, for example 17 (PCI Express),\n// 19 (processor) or 47 (memory). A single one is harmless. A series on the same node can announce\n// a failing DIMM, processor or PCIe device before it takes the node down.\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nEvent\n| where EventLog == \"System\" and Source in (\"Microsoft-Windows-WHEA-Logger\") and EventLevelName == \"Warning\"\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0])),\n         EventIdText = strcat(\"WHEA-Logger/\", tostring(EventID))\n| where NodeName in (targetNodes)\n| summarize EventCount = count() by NodeName, EventIdText\n",
+            "nodeNameList": "[join(map(parameters('nodeNames'), lambda('n', format('\"{0}\"', toLower(lambdaVariables('n'))))), ', ')]",
             "rules": [
               {
                 "key": "hardware-errors-fatal",
                 "severity": 1,
                 "displayName": "Azure Local - fatal hardware error",
                 "description": "WHEA-Logger reported a fatal hardware error on an Azure Local node, for example 18 (processor) or 46 (memory). Windows logs it at the next start, so the node already went down once. Open a hardware case before the next failure.",
-                "query": "[variables('$fxv#0')]",
+                "query": "[replace(variables('$fxv#0'), '{{NODE_NAMES}}', variables('nodeNameList'))]",
                 "evaluationFrequency": "PT5M",
                 "windowSize": "PT15M",
                 "operator": "GreaterThan",
@@ -2473,7 +2523,7 @@
                 "severity": 2,
                 "displayName": "Azure Local - corrected hardware errors piling up",
                 "description": "[format('At least {0} corrected hardware errors of the same type on an Azure Local node within 24 hours (WHEA-Logger warnings, for example 17 PCI Express, 19 processor or 47 memory). Check the component in the event and the BMC log.', parameters('correctedErrorThreshold'))]",
-                "query": "[variables('$fxv#1')]",
+                "query": "[replace(variables('$fxv#1'), '{{NODE_NAMES}}', variables('nodeNameList'))]",
                 "evaluationFrequency": "PT1H",
                 "windowSize": "P1D",
                 "operator": "GreaterThanOrEqual",
@@ -2481,8 +2531,8 @@
               }
             ]
           },
-          "resources": [
-            {
+          "resources": {
+            "hardwareAlerts": {
               "copy": {
                 "name": "hardwareAlerts",
                 "count": "[length(variables('rules'))]"
@@ -2549,7 +2599,7 @@
                 }
               }
             }
-          ]
+          }
         }
       },
       "dependsOn": [
@@ -2573,6 +2623,9 @@
           "namePrefix": {
             "value": "[parameters('namePrefix')]"
           },
+          "alertNamePrefix": {
+            "value": "[parameters('alertNamePrefix')]"
+          },
           "location": {
             "value": "[reference('workspace', '2023-09-01', 'full').location]"
           },
@@ -2584,6 +2637,9 @@
           },
           "identityId": {
             "value": "[reference('alertIdentity').outputs.id.value]"
+          },
+          "nodeNames": {
+            "value": "[variables('allNodeNames')]"
           },
           "minAgeHours": {
             "value": "[parameters('checkpointAlertAfterHours')]"
@@ -2615,7 +2671,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.48.1.52935",
-              "templateHash": "5633084969586395595"
+              "templateHash": "2744075152992790677"
             },
             "description": "Leftover checkpoints on Azure Local: a log search alert on VMs that keep running on an .avhdx, and a workbook with how long each VM has been on its checkpoint. Both read the Hyper-V Virtual Storage Device counter that the supplemental DCR collects."
           },
@@ -2624,6 +2680,13 @@
               "type": "string",
               "metadata": {
                 "description": "Prefix for resource names."
+              }
+            },
+            "alertNamePrefix": {
+              "type": "string",
+              "defaultValue": "[parameters('namePrefix')]",
+              "metadata": {
+                "description": "Prefix for the workspace-scoped alert rule name. Defaults to namePrefix for existing deployments."
               }
             },
             "location": {
@@ -2648,6 +2711,15 @@
               "type": "string",
               "metadata": {
                 "description": "Resource ID of the user-assigned managed identity the rule runs its query with."
+              }
+            },
+            "nodeNames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Node names this deployment monitors."
               }
             },
             "minAgeHours": {
@@ -2703,12 +2775,15 @@
             }
           },
           "variables": {
-            "$fxv#0": "// Leftover checkpoints: VMs with a disk that has been running on an .avhdx for {{MIN_AGE_HOURS}} hours or longer.\n// Hyper-V does not log the creation of a checkpoint. But every virtual disk in use is an instance\n// of the \"Hyper-V Virtual Storage Device\" counter, named after its file, and on a checkpoint that\n// file is the .avhdx. A checkpoint of a backup or replication job lives for minutes to hours; one\n// that is still there after {{MIN_AGE_HOURS}} hours was left behind. Replica VMs are off and have no instance.\n// The instance name is the file path with \"\\\" replaced by \"-\". The VM name is read from the file\n// name (<vm>-OSdisk-..., <vm>-datadisk-..., <vm>dataDisk01..., <vm>-<guid>-...-OSDisk-...). When that\n// fails, the whole instance name is used, so a disk is never missed.\nlet excludedVms = dynamic([{{EXCLUDED_VM_NAMES}}]);\nPerf\n| where ObjectName == \"Hyper-V Virtual Storage Device\" and InstanceName endswith \".avhdx\"\n| summarize FirstSeen = min(TimeGenerated), arg_max(TimeGenerated, Computer) by InstanceName\n| where TimeGenerated > ago({{RECENT_MINUTES}}m) and FirstSeen < ago({{MIN_AGE_HOURS}}h)\n| extend VMName = extract(@\"(?i)ClusterStorage-[^-]+-[0-9a-f]+-(.+?)(?:-?(?:osdisk|datadisk)|-[0-9a-f]{8}-)\", 1, InstanceName)\n| extend VMName = iff(isempty(VMName), InstanceName, VMName)\n| where tolower(VMName) !in (excludedVms)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n// No datetime column in the result: the alert service would treat it as the time bin.\n| summarize Disks = count() by VMName, NodeName\n",
-            "$fxv#1": "// Every VM that runs on an .avhdx (checkpoint) right now, with how long it has been on it.\n// Used by the \"leftover checkpoints\" workbook. OnCheckpointSince is the first sample in the last\n// 30 days: right after the first deployment, older checkpoints look as young as the collection.\n// See checkpoint-avhdx.kql for how the VM name is read from the counter instance.\nlet maxAgeDays = {{MAX_AGE_DAYS}};\nPerf\n| where TimeGenerated > ago(30d)\n| where ObjectName == \"Hyper-V Virtual Storage Device\" and InstanceName endswith \".avhdx\"\n| summarize FirstSeen = min(TimeGenerated), arg_max(TimeGenerated, Computer) by InstanceName\n| where TimeGenerated > ago({{RECENT_MINUTES}}m)\n| extend VMName = extract(@\"(?i)ClusterStorage-[^-]+-[0-9a-f]+-(.+?)(?:-?(?:osdisk|datadisk)|-[0-9a-f]{8}-)\", 1, InstanceName)\n| extend VMName = iff(isempty(VMName), InstanceName, VMName)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| summarize Disks = count(), OnCheckpointSince = min(FirstSeen) by VMName, NodeName\n| extend AgeDays = round((now() - OnCheckpointSince) / 1d, 1)\n| extend Status = iff(AgeDays > maxAgeDays, strcat(\"Older than \", maxAgeDays, \" days\"), \"\")\n| order by AgeDays desc\n",
+            "$fxv#0": "// Leftover checkpoints: VMs with a disk that has been running on an .avhdx for {{MIN_AGE_HOURS}} hours or longer.\n// Hyper-V does not log the creation of a checkpoint. But every virtual disk in use is an instance\n// of the \"Hyper-V Virtual Storage Device\" counter, named after its file, and on a checkpoint that\n// file is the .avhdx. A checkpoint of a backup or replication job lives for minutes to hours; one\n// that is still there after {{MIN_AGE_HOURS}} hours was left behind. Replica VMs are off and have no instance.\n// The instance name is the file path with \"\\\" replaced by \"-\". The VM name is read from the file\n// name (<vm>-OSdisk-..., <vm>-datadisk-..., <vm>dataDisk01..., <vm>-<guid>-...-OSDisk-...). When that\n// fails, the whole instance name is used, so a disk is never missed.\nlet excludedVms = dynamic([{{EXCLUDED_VM_NAMES}}]);\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nPerf\n| where ObjectName == \"Hyper-V Virtual Storage Device\" and InstanceName endswith \".avhdx\"\n| extend SourceNodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where SourceNodeName in (targetNodes)\n| summarize FirstSeen = min(TimeGenerated), arg_max(TimeGenerated, Computer) by InstanceName\n| where TimeGenerated > ago({{RECENT_MINUTES}}m) and FirstSeen < ago({{MIN_AGE_HOURS}}h)\n| extend VMName = extract(@\"(?i)ClusterStorage-[^-]+-[0-9a-f]+-(.+?)(?:-?(?:osdisk|datadisk)|-[0-9a-f]{8}-)\", 1, InstanceName)\n| extend VMName = iff(isempty(VMName), InstanceName, VMName)\n| where tolower(VMName) !in (excludedVms)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n// No datetime column in the result: the alert service would treat it as the time bin.\n| summarize Disks = count() by VMName, NodeName\n",
+            "$fxv#1": "// Every VM that runs on an .avhdx (checkpoint) right now, with how long it has been on it.\n// Used by the \"leftover checkpoints\" workbook. OnCheckpointSince is the first sample in the last\n// 30 days: right after the first deployment, older checkpoints look as young as the collection.\n// See checkpoint-avhdx.kql for how the VM name is read from the counter instance.\nlet maxAgeDays = {{MAX_AGE_DAYS}};\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nPerf\n| where TimeGenerated > ago(30d)\n| where ObjectName == \"Hyper-V Virtual Storage Device\" and InstanceName endswith \".avhdx\"\n| extend SourceNodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where SourceNodeName in (targetNodes)\n| summarize FirstSeen = min(TimeGenerated), arg_max(TimeGenerated, Computer) by InstanceName\n| where TimeGenerated > ago({{RECENT_MINUTES}}m)\n| extend VMName = extract(@\"(?i)ClusterStorage-[^-]+-[0-9a-f]+-(.+?)(?:-?(?:osdisk|datadisk)|-[0-9a-f]{8}-)\", 1, InstanceName)\n| extend VMName = iff(isempty(VMName), InstanceName, VMName)\n| extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| summarize Disks = count(), OnCheckpointSince = min(FirstSeen) by VMName, NodeName\n| extend AgeDays = round((now() - OnCheckpointSince) / 1d, 1)\n| extend Status = iff(AgeDays > maxAgeDays, strcat(\"Older than \", maxAgeDays, \" days\"), \"\")\n| order by AgeDays desc\n",
             "recentMinutes": "[max(30, div(mul(parameters('counterIntervalSeconds'), 3), 60))]",
             "excludedList": "[join(map(parameters('excludedVmNames'), lambda('n', format('\"{0}\"', toLower(lambdaVariables('n'))))), ', ')]",
-            "alertQuery": "[replace(replace(replace(variables('$fxv#0'), '{{MIN_AGE_HOURS}}', string(parameters('minAgeHours'))), '{{RECENT_MINUTES}}', string(variables('recentMinutes'))), '{{EXCLUDED_VM_NAMES}}', variables('excludedList'))]",
-            "overviewQuery": "[replace(replace(variables('$fxv#1'), '{{MAX_AGE_DAYS}}', string(parameters('maxAgeDays'))), '{{RECENT_MINUTES}}', string(variables('recentMinutes')))]",
+            "nodeNameList": "[join(map(parameters('nodeNames'), lambda('n', format('\"{0}\"', toLower(lambdaVariables('n'))))), ', ')]",
+            "alertQueryWithAge": "[replace(replace(replace(variables('$fxv#0'), '{{MIN_AGE_HOURS}}', string(parameters('minAgeHours'))), '{{RECENT_MINUTES}}', string(variables('recentMinutes'))), '{{EXCLUDED_VM_NAMES}}', variables('excludedList'))]",
+            "alertQuery": "[replace(variables('alertQueryWithAge'), '{{NODE_NAMES}}', variables('nodeNameList'))]",
+            "overviewQueryWithAge": "[replace(replace(variables('$fxv#1'), '{{MAX_AGE_DAYS}}', string(parameters('maxAgeDays'))), '{{RECENT_MINUTES}}', string(variables('recentMinutes')))]",
+            "overviewQuery": "[replace(variables('overviewQueryWithAge'), '{{NODE_NAMES}}', variables('nodeNameList'))]",
             "workbookContent": {
               "version": "Notebook/1.0",
               "items": [
@@ -2750,7 +2825,7 @@
               "condition": "[parameters('deployAlertRule')]",
               "type": "Microsoft.Insights/scheduledQueryRules",
               "apiVersion": "2023-12-01",
-              "name": "[format('{0}-checkpoint-avhdx', parameters('namePrefix'))]",
+              "name": "[format('{0}-checkpoint-avhdx', parameters('alertNamePrefix'))]",
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
               "kind": "LogAlert",
@@ -2814,12 +2889,12 @@
               "condition": "[parameters('deployWorkbook')]",
               "type": "Microsoft.Insights/workbooks",
               "apiVersion": "2022-04-01",
-              "name": "[guid(resourceGroup().id, parameters('namePrefix'), 'azure-local-leftover-checkpoints')]",
+              "name": "[guid(resourceGroup().id, parameters('alertNamePrefix'), 'azure-local-leftover-checkpoints')]",
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
               "kind": "shared",
               "properties": {
-                "displayName": "Azure Local - leftover checkpoints",
+                "displayName": "[if(equals(parameters('alertNamePrefix'), parameters('namePrefix')), 'Azure Local - leftover checkpoints', format('Azure Local - leftover checkpoints ({0})', parameters('alertNamePrefix')))]",
                 "category": "workbook",
                 "sourceId": "[toLower(parameters('workspaceId'))]",
                 "version": "Notebook/1.0",
@@ -2833,7 +2908,7 @@
               "metadata": {
                 "description": "Resource ID of the workbook."
               },
-              "value": "[if(parameters('deployWorkbook'), resourceId('Microsoft.Insights/workbooks', guid(resourceGroup().id, parameters('namePrefix'), 'azure-local-leftover-checkpoints')), '')]"
+              "value": "[if(parameters('deployWorkbook'), resourceId('Microsoft.Insights/workbooks', guid(resourceGroup().id, parameters('alertNamePrefix'), 'azure-local-leftover-checkpoints')), '')]"
             }
           }
         }
@@ -2857,7 +2932,7 @@
         "mode": "Incremental",
         "parameters": {
           "name": {
-            "value": "[format('{0}-node-heartbeat-missing', parameters('namePrefix'))]"
+            "value": "[format('{0}-node-heartbeat-missing', parameters('alertNamePrefix'))]"
           },
           "location": {
             "value": "[reference('workspace', '2023-09-01', 'full').location]"
@@ -3175,7 +3250,7 @@
         "mode": "Incremental",
         "parameters": {
           "name": {
-            "value": "[format('{0}-vm-state', parameters('namePrefix'))]"
+            "value": "[format('{0}-vm-state', parameters('alertNamePrefix'))]"
           },
           "location": {
             "value": "[reference('workspace', '2023-09-01', 'full').location]"
@@ -3387,7 +3462,7 @@
         "mode": "Incremental",
         "parameters": {
           "namePrefix": {
-            "value": "[parameters('namePrefix')]"
+            "value": "[parameters('alertNamePrefix')]"
           },
           "location": {
             "value": "[reference('workspace', '2023-09-01', 'full').location]"
@@ -3431,7 +3506,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.48.1.52935",
-              "templateHash": "2271872606338003041"
+              "templateHash": "17998616387984466965"
             },
             "description": "Hyper-V VM state alerts on the Azure Local hosts, for all VMs (Azure Local VMs and unmanaged Hyper-V VMs)."
           },
@@ -3514,12 +3589,15 @@
             }
           },
           "variables": {
-            "$fxv#0": "// VM state counts per node from SDDC Management event 3000 (collected by the Insights DCR).\n// RenderedDescription is JSON with m_servers[].m_vm.m_totalVms<State>.\n// Only the latest snapshot per node is evaluated.\nlet includeTransitional = {{INCLUDE_TRANSITIONAL}};\nEvent\n| where EventLog == \"Microsoft-Windows-SDDC-Management/Operational\" and EventID == 3000\n| extend payload = parse_json(RenderedDescription)\n| mv-expand server = payload.m_servers\n| extend NodeName = tolower(tostring(split(tostring(server.m_name), \".\")[0])), vm = server.m_vm\n| summarize arg_max(TimeGenerated, vm) by NodeName\n| extend Failed = coalesce(toint(vm.m_totalVmsFailed), 0),\n         Paused = coalesce(toint(vm.m_totalVmsPaused), 0),\n         Suspended = coalesce(toint(vm.m_totalVmsSuspended), 0),\n         Unknown = coalesce(toint(vm.m_totalVmsUnknown), 0),\n         Transitional = coalesce(toint(vm.m_totalVmsStarting), 0) + coalesce(toint(vm.m_totalVmsStopping), 0)\n                      + coalesce(toint(vm.m_totalVmsSaving), 0) + coalesce(toint(vm.m_totalVmsPausing), 0)\n                      + coalesce(toint(vm.m_totalVmsResuming), 0) + coalesce(toint(vm.m_totalVmsSnapshotting), 0)\n| extend ProblemVmCount = Failed + Paused + Suspended + Unknown + iff(includeTransitional, Transitional, 0)\n| project NodeName, ProblemVmCount, Failed, Paused, Suspended, Unknown, Transitional, SnapshotTime = TimeGenerated\n",
-            "$fxv#1": "// Per-VM problems reported by Watch-AzLocalVmState.ps1 (event 4101, JSON message).\n// Latest report per VM; a VM that recovers stops being reported and the alert resolves.\nEvent\n| where EventLog == \"Application\" and Source == \"{{EVENT_SOURCE}}\" and EventID == 4101\n| extend payload = parse_json(RenderedDescription)\n| extend VmName = tostring(payload.vmName),\n         VmState = tostring(payload.state),\n         ClusterState = tostring(payload.clusterState),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| summarize arg_max(TimeGenerated, VmState, ClusterState, NodeName) by VmName\n| extend Problem = iff(isempty(ClusterState), VmState, strcat(VmState, \"-Cluster\", ClusterState))\n| project VmName, Problem, NodeName\n",
+            "$fxv#0": "// VM state counts per node from SDDC Management event 3000 (collected by the Insights DCR).\n// RenderedDescription is JSON with m_servers[].m_vm.m_totalVms<State>.\n// Only the latest snapshot per node is evaluated.\nlet includeTransitional = {{INCLUDE_TRANSITIONAL}};\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nEvent\n| where EventLog == \"Microsoft-Windows-SDDC-Management/Operational\" and EventID == 3000\n| extend payload = parse_json(RenderedDescription)\n| mv-expand server = payload.m_servers\n| extend NodeName = tolower(tostring(split(tostring(server.m_name), \".\")[0])), vm = server.m_vm\n| where NodeName in (targetNodes)\n| summarize arg_max(TimeGenerated, vm) by NodeName\n| extend Failed = coalesce(toint(vm.m_totalVmsFailed), 0),\n         Paused = coalesce(toint(vm.m_totalVmsPaused), 0),\n         Suspended = coalesce(toint(vm.m_totalVmsSuspended), 0),\n         Unknown = coalesce(toint(vm.m_totalVmsUnknown), 0),\n         Transitional = coalesce(toint(vm.m_totalVmsStarting), 0) + coalesce(toint(vm.m_totalVmsStopping), 0)\n                      + coalesce(toint(vm.m_totalVmsSaving), 0) + coalesce(toint(vm.m_totalVmsPausing), 0)\n                      + coalesce(toint(vm.m_totalVmsResuming), 0) + coalesce(toint(vm.m_totalVmsSnapshotting), 0)\n| extend ProblemVmCount = Failed + Paused + Suspended + Unknown + iff(includeTransitional, Transitional, 0)\n| project NodeName, ProblemVmCount, Failed, Paused, Suspended, Unknown, Transitional, SnapshotTime = TimeGenerated\n",
+            "$fxv#1": "// Per-VM problems reported by Watch-AzLocalVmState.ps1 (event 4101, JSON message).\n// Latest report per VM; a VM that recovers stops being reported and the alert resolves.\nlet targetNodes = dynamic([{{NODE_NAMES}}]);\nEvent\n| where EventLog == \"Application\" and Source == \"{{EVENT_SOURCE}}\" and EventID == 4101\n| extend payload = parse_json(RenderedDescription)\n| extend VmName = tostring(payload.vmName),\n         VmState = tostring(payload.state),\n         ClusterState = tostring(payload.clusterState),\n         NodeName = tolower(tostring(split(Computer, \".\")[0]))\n| where NodeName in (targetNodes)\n| summarize arg_max(TimeGenerated, VmState, ClusterState, NodeName) by VmName\n| extend Problem = iff(isempty(ClusterState), VmState, strcat(VmState, \"-Cluster\", ClusterState))\n| project VmName, Problem, NodeName\n",
             "$fxv#2": "// Minutes since Watch-AzLocalVmState.ps1 last reported (event 4100) per node.\n// Nodes that never reported get 9999, so a missing task is detected too.\nlet expectedNodes = dynamic([{{NODE_NAMES}}]);\nlet lastRun = Event\n    | where EventLog == \"Application\" and Source == \"{{EVENT_SOURCE}}\" and EventID == 4100\n    | extend NodeName = tolower(tostring(split(Computer, \".\")[0]))\n    | where NodeName in (expectedNodes)\n    | summarize LastRun = max(TimeGenerated) by NodeName;\nprint NodeName = expectedNodes\n| mv-expand NodeName to typeof(string)\n| join kind=leftouter lastRun on NodeName\n| extend MinutesSinceLastRun = iff(isnull(LastRun), long(9999), datetime_diff('minute', now(), LastRun))\n| project NodeName, MinutesSinceLastRun\n",
             "nodeList": "[join(map(parameters('nodeNames'), lambda('n', format('''{0}''', toLower(lambdaVariables('n'))))), ', ')]",
-            "sddcQuery": "[replace(variables('$fxv#0'), '{{INCLUDE_TRANSITIONAL}}', if(parameters('includeTransitional'), 'true', 'false'))]",
-            "scriptQuery": "[replace(variables('$fxv#1'), '{{EVENT_SOURCE}}', parameters('eventSource'))]",
+            "nodeNameList": "[join(map(parameters('nodeNames'), lambda('n', format('\"{0}\"', toLower(lambdaVariables('n'))))), ', ')]",
+            "sddcQueryStep1": "[replace(variables('$fxv#0'), '{{INCLUDE_TRANSITIONAL}}', if(parameters('includeTransitional'), 'true', 'false'))]",
+            "sddcQuery": "[replace(variables('sddcQueryStep1'), '{{NODE_NAMES}}', variables('nodeNameList'))]",
+            "scriptQueryStep1": "[replace(variables('$fxv#1'), '{{EVENT_SOURCE}}', parameters('eventSource'))]",
+            "scriptQuery": "[replace(variables('scriptQueryStep1'), '{{NODE_NAMES}}', variables('nodeNameList'))]",
             "scriptRunQueryStep1": "[replace(variables('$fxv#2'), '{{EVENT_SOURCE}}', parameters('eventSource'))]",
             "scriptRunQuery": "[replace(variables('scriptRunQueryStep1'), '{{NODE_NAMES}}', variables('nodeList'))]"
           },

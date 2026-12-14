@@ -15,6 +15,9 @@ param actionGroupId string
 @description('Resource ID of the user-assigned managed identity the rule runs its query with.')
 param identityId string
 
+@description('Node names this deployment monitors.')
+param nodeNames string[]
+
 @description('ASR rules that must stay in Audit. Empty = every ASR rule.')
 param auditOnlyRuleIds string[]
 
@@ -26,6 +29,7 @@ param tags object = {}
 
 var auditOnlyList = join(map(auditOnlyRuleIds, id => '"${toLower(id)}"'), ', ')
 var excludedList = join(map(blockExcludedRuleIds, id => '"${toLower(id)}"'), ', ')
+var nodeNameList = join(map(nodeNames, n => '"${toLower(n)}"'), ', ')
 
 var rules = [
   {
@@ -33,7 +37,11 @@ var rules = [
     key: 'defender-asr-rule-set-to-block'
     displayName: 'Azure Local - ASR rule set to Block'
     description: 'A Defender policy set an attack surface reduction rule that must stay in Audit on Azure Local to Block (event 5007). With the PSExec and WMI rule (d1e49aac) in Block, the next solution update fails in Cluster-Aware Updating. Fix it in the policy that sets it (Intune or Defender for Endpoint), not on the node.'
-    query: replace(loadTextContent('../queries/defender-asr-rule-set-to-block.kql'), '{{AUDIT_ONLY_RULE_IDS}}', auditOnlyList)
+    query: replace(
+      replace(loadTextContent('../queries/defender-asr-rule-set-to-block.kql'), '{{AUDIT_ONLY_RULE_IDS}}', auditOnlyList),
+      '{{NODE_NAMES}}',
+      nodeNameList
+    )
     dimensions: [
       'NodeName'
       'RuleId'
@@ -44,7 +52,11 @@ var rules = [
     key: 'defender-asr-block'
     displayName: 'Azure Local - ASR rule blocked an action'
     description: 'A Defender attack surface reduction rule blocked an action on an Azure Local node (event 1121). During an update, a block of WmiPrvSE.exe starting InstallMsuFiles.ps1 (rule d1e49aac) is the reason Cluster-Aware Updating fails. Note: a block during the maintenance window is not notified when an alert processing rule suppresses notifications then.'
-    query: replace(loadTextContent('../queries/defender-asr-block.kql'), '{{EXCLUDED_RULE_IDS}}', excludedList)
+    query: replace(
+      replace(loadTextContent('../queries/defender-asr-block.kql'), '{{EXCLUDED_RULE_IDS}}', excludedList),
+      '{{NODE_NAMES}}',
+      nodeNameList
+    )
     dimensions: [
       'NodeName'
       'RuleId'

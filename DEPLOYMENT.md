@@ -16,11 +16,12 @@ The portal button deploys Azure resources only. It does not run the PowerShell p
    | Parameter | Value |
    |---|---|
    | `workspaceResourceId` | Full resource ID of the Log Analytics workspace used by Azure Local Insights. |
-| `clusterResourceGroupName` | Resource group containing the Azure Local clusters and their Arc resources. |
-| `clusterSubscriptionId` | Set this only when the cluster resource group is in a different subscription from the monitoring deployment. |
+   | `clusterResourceGroupName` | Resource group containing the Azure Local clusters and their Arc resources. |
+   | `clusterSubscriptionId` | Set this only when the cluster resource group is in a different subscription from the monitoring deployment. |
    | `clusters` | Array of cluster resource names and their node Arc machine names; see the example below. |
    | `emailReceivers` | Array of action group receiver names and email addresses. |
-| `maintenanceWindow` | Optional. Omit it for no suppression window, or enter a weekly schedule. |
+   | `alertNamePrefix` | Optional. Keep this unique for each independent deployment that targets the same workspace; for example, use `azl-cl02` for a second cluster stack. It defaults to `namePrefix`. |
+   | `maintenanceWindow` | Optional. Omit it for no suppression window, or enter a weekly schedule. |
 
    Example for `clusters`:
 
@@ -50,6 +51,10 @@ The portal button deploys Azure resources only. It does not run the PowerShell p
 
 The repository is public so the portal can fetch `main.json` from its `main` branch. The optional `maintenanceWindow` defaults to `null` (no suppression window). Other parameters have defaults in the template and can be changed in the portal form when needed.
 
+If each cluster is deployed separately to the same Log Analytics workspace, set a different `alertNamePrefix` for each stack. Existing stacks can keep their current prefix; redeploy them once with this template so their queries are restricted to their configured node names. For a single deployment that includes multiple clusters, list all clusters together and use one `alertNamePrefix` for that deployment.
+
+Clusters that share one cluster resource group should be listed together in one deployment. The VM Resource Graph alert and Arc bridge health alert are scoped to the resource group, so separate deployments against the same cluster resource group would monitor the same resources twice.
+
 ## Deploy with PowerShell
 
 The script is the recommended deployment path, especially for a new environment. It checks Azure Local and Log Analytics prerequisites, compiles the Bicep and parameter files, shows what-if changes, and waits for role assignments during a first deployment.
@@ -61,6 +66,7 @@ Edit `main.bicepparam` and replace the example values with your environment's va
 - `workspaceResourceId`: the Azure Local Insights Log Analytics workspace resource ID;
 - `clusterResourceGroupName`: the cluster resource group;
 - `clusters`: each cluster resource name and its node Arc machine names;
+- `alertNamePrefix`: use a unique value for each independent monitoring deployment that shares the workspace; the provided cluster 02 configuration uses `azl-cl02`;
 - `emailReceivers`: the people or team that should receive alerts.
 
 Do not deploy the example workspace ID, cluster name, or email address unchanged.

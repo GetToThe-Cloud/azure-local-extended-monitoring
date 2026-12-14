@@ -37,9 +37,12 @@ param scriptMaxSilenceMinutes int
 param tags object = {}
 
 var nodeList = join(map(nodeNames, n => '\'${toLower(n)}\''), ', ')
+var nodeNameList = join(map(nodeNames, n => '"${toLower(n)}"'), ', ')
 
-var sddcQuery = replace(loadTextContent('../queries/vm-host-state-sddc.kql'), '{{INCLUDE_TRANSITIONAL}}', includeTransitional ? 'true' : 'false')
-var scriptQuery = replace(loadTextContent('../queries/vm-host-state-script.kql'), '{{EVENT_SOURCE}}', eventSource)
+var sddcQueryStep1 = replace(loadTextContent('../queries/vm-host-state-sddc.kql'), '{{INCLUDE_TRANSITIONAL}}', includeTransitional ? 'true' : 'false')
+var sddcQuery = replace(sddcQueryStep1, '{{NODE_NAMES}}', nodeNameList)
+var scriptQueryStep1 = replace(loadTextContent('../queries/vm-host-state-script.kql'), '{{EVENT_SOURCE}}', eventSource)
+var scriptQuery = replace(scriptQueryStep1, '{{NODE_NAMES}}', nodeNameList)
 var scriptRunQueryStep1 = replace(loadTextContent('../queries/vm-host-state-script-heartbeat.kql'), '{{EVENT_SOURCE}}', eventSource)
 var scriptRunQuery = replace(scriptRunQueryStep1, '{{NODE_NAMES}}', nodeList)
 
