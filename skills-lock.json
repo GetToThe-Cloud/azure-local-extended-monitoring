@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "skills": {
+    "azure-local": {
+      "source": "microsoft/azure-skills",
+      "ref": "main",
+      "sourceType": "github",
+      "skillPath": ".github/plugins/azure-local-skills/skills/azure-local/SKILL.md",
+      "computedHash": "6ab06fd1e08672a94b3f0838f576212a443be2b17370cc0b88c676782609cf53"
+    }
+  }
+}

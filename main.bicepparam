@@ -5,18 +5,20 @@ using './main.bicep'
 // ---------------------------------------------------------------------------
 
 param namePrefix = 'azl'
+// Keep workspace-scoped alert names unique for this cluster's deployment.
+param alertNamePrefix = 'azl-cl01'
 
 // Workspace that Insights for Azure Local uses (DCR name starts with AzureStackHCI-)
 param workspaceResourceId = '/subscriptions/<SUBSCRIPTIONID>/resourceGroups/rsg-lz-monitoring-01/providers/Microsoft.OperationalInsights/workspaces/law-lz-01'
 
 // Resource group with the cluster, the node Arc machines, the Azure Local VMs and the Arc resource bridge
-param clusterResourceGroupName = 'rsg-lz-azlocal-01'
+param clusterResourceGroupName = 'rsg-lz-azlocal-lab-01'
 
 param clusters = [
   {
-    name: 'cluster'
+    name: 'azl-cl01'
     nodeNames: [
-      'node01'
+      'azl-n01'
     ]
   }
 ]
@@ -24,7 +26,7 @@ param clusters = [
 param emailReceivers = [
   {
     name: 'Operations'
-    emailAddress: 'notify@provide.nl'
+    emailAddress: 'demo@gettothe.cloud'
   }
 ]
 
